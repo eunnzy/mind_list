@@ -4,6 +4,7 @@
 
 ## 디렉터리 구조
 
+```
 > mind_list/
 > ├── .venv/                  # Python 가상환경
 > ├── agent/                  # OpenAI 에이전트
@@ -18,3 +19,4 @@
 > ├── app.py                  # 서비스 실행 진입점
 > ├── requirements.txt        # 라이브러리 목록 (추가)
 > └── README.md               # 프로젝트 설명 및 실행 방법
+```
