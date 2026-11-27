@@ -1,0 +1,8 @@
+# 공통 라이브러리 (필요시 추가)
+openai
+python-dotenv
+streamlit
+pandas
+numpy
+scikit-learn
+joblib

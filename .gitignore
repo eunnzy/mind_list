@@ -1,0 +1,40 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 가상환경
+.venv/
+venv/
+env/
+
+# 환경변수 및 API Key
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# IDE
+.vscode/
+.idea/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# 데이터셋
+datasets/*
+!datasets/.gitkeep
+
+# 학습 모델
+models/*
+!models/.gitkeep
+*.joblib
+*.pkl
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 로그
+*.log
