@@ -38,3 +38,9 @@ Thumbs.db
 
 # 로그
 *.log
+
+# 예외: 정제 결과는 팀 공유용으로 올림 (원본 dataset.csv는 Kaggle에서 받기)
+!datasets/processed/
+datasets/processed/*
+!datasets/processed/clean.csv
+!datasets/processed/clean_steps.json
