@@ -22,6 +22,7 @@ GENRE_SEP = ";"
 # 엑셀에서 열어도 한글·독일어가 안 깨지도록 BOM 포함 UTF-8
 CSV_ENCODING = "utf-8-sig"
 STEPS_PATH = PROCESSED_DIR / "clean_steps.json"
+CATALOG_PATH = PROCESSED_DIR / "catalog.csv"
 
 AUDIO_FEATURES = [
     "danceability", "energy", "valence", "acousticness",
@@ -139,19 +140,34 @@ def clean(raw: pd.DataFrame, clip_loudness: bool = True) -> tuple[pd.DataFrame, 
     return df, steps
 
 
-def save(df: pd.DataFrame, steps: list[dict]) -> None:
-    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+def write_tracks(df: pd.DataFrame, path: Path | str) -> None:
+    """곡 표(clean·catalog)를 CSV로 저장. genres 리스트는 ;로 이어 붙인다."""
     out = df.copy()
     out["genres"] = out["genres"].map(GENRE_SEP.join)
-    out.to_csv(CLEAN_PATH, index=False, encoding=CSV_ENCODING)
-    STEPS_PATH.write_text(json.dumps(steps, ensure_ascii=False, indent=2), encoding="utf-8")
+    out.to_csv(path, index=False, encoding=CSV_ENCODING)
 
 
-def load_clean(path: Path | str = CLEAN_PATH) -> pd.DataFrame:
+def read_tracks(path: Path | str) -> pd.DataFrame:
+    """write_tracks로 저장한 CSV를 읽어 genres를 리스트로, explicit을 bool로 되돌린다."""
     df = pd.read_csv(path, encoding=CSV_ENCODING, dtype={"track_id": str, "track_name": str, "artists": str, "album_name": str})
     df["genres"] = df["genres"].str.split(GENRE_SEP)
     df["explicit"] = df["explicit"].astype(bool)
     return df
+
+
+def save(df: pd.DataFrame, steps: list[dict]) -> None:
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    write_tracks(df, CLEAN_PATH)
+    STEPS_PATH.write_text(json.dumps(steps, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_clean(path: Path | str = CLEAN_PATH) -> pd.DataFrame:
+    return read_tracks(path)
+
+
+def load_catalog(path: Path | str = CATALOG_PATH) -> pd.DataFrame:
+    """clean + cluster_id·cluster_name·source. `python -m machine_learning.train`으로 생성."""
+    return read_tracks(path)
 
 
 def main() -> None:

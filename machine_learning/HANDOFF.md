@@ -9,8 +9,11 @@
 python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requrirements.txt
-pytest -q                              # 15개 통과하면 OK
+python -m machine_learning.train       # 모델 생성 (약 30초) → models/, catalog.csv
+pytest -q                              # 23개 통과하면 OK
 ```
+
+- **models/와 catalog.csv는 git에 안 올라감** → 받은 뒤 위 `train` 명령을 꼭 한 번 실행 (같은 결과가 나오도록 시드·군집 번호를 고정해 둠)
 
 - Windows 콘솔에서 한글·독일어 아티스트명이 깨지거나 오류가 나면: PowerShell은 `$env:PYTHONUTF8=1`, bash는 `export PYTHONUTF8=1` 후 실행
 - **정제 결과 `datasets/processed/clean.csv`는 저장소에 들어 있음** → 원본 없이 바로 사용 가능
@@ -21,9 +24,11 @@ pytest -q                              # 15개 통과하면 OK
 | 항목 | 상태 | 파일 |
 |---|---|---|
 | 데이터 정제 | ✅ 완료 (114,000행 → **78,671곡**) | `machine_learning/data.py`, `datasets/processed/clean.csv`, `clean_steps.json` |
-| 정제 테스트 | ✅ 15개 통과 | `tests/test_data.py` |
-| 스케일링 (features.py) | ⬜ 시작 전 | — |
-| K-means · 최근접 이웃 (train.py) | ⬜ 시작 전 | — |
+| 정제 테스트 | ✅ 15개 | `tests/test_data.py` |
+| 스케일링 (features.py) | ✅ 완료 | `machine_learning/features.py` |
+| k 탐색 (4~10) | ✅ 완료 → **k=6** | `machine_learning/k_search.py`, `models/k_search.json` |
+| K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
+| 피처·모델 테스트 | ✅ 8개 추가 (전체 23개) | `tests/test_features.py`, `tests/test_train.py` |
 | ReccoBeats (최신곡, 선택) | ⬜ 계획만 있음 | `docs/데이터정제_모델계획.md` 2-3 |
 
 ## 3. clean.csv 사용법 (꼭 지킬 것)
@@ -58,33 +63,59 @@ df = load_clean()          # 78,671행 × 16컬럼
 - 백색소음은 'noise' 키워드만으로 거르면 Kill The Noise 같은 실제 밴드가 걸림 → 소리 이름 구절 + 연주곡 조건 + **sleep 장르 안에서만** 특성 규칙(energy>0.5 & valence<0.05)을 함께 씀
 - sleep 장르는 정제 후 364곡만 남고 캐럴·자장가가 많음 → 상황 프로필 만들 때 확인 필요
 
-## 5. 다음 할 일 (순서대로)
+## 5. 모델 사용법 (추천 엔진·화면 담당에게 넘길 것)
 
-### ① `machine_learning/features.py` — 스케일링
-- `FEATURES` = 위 8개, `to_feature_frame(df)` → 8개 피처만 순서 고정해서 반환
-- `StandardScaler`는 **clean.csv 전체로 딱 1번만 fit** → `models/scaler.pkl` 저장. 이후(추천·새 곡 추가)는 `load_scaler()` 후 **transform만** (다시 fit 금지)
-- `level_to_value(feature, level)`: OpenAI가 고른 단계를 실제 값으로 바꿈. 분위수 구간 0-10 / 10-35 / 35-65 / 65-90 / 90-100의 **구간 중앙값** 사용 → `models/feature_levels.json`
+```python
+import joblib
+from machine_learning.data import load_catalog
+from machine_learning.features import scale, level_to_value, level_range, load_scaler
+from machine_learning.train import CLUSTER_NAMES, KMEANS_PATH, NN_PATH
 
-### ② `machine_learning/train.py` — K-means + 최근접 이웃
-- k를 4~10 사이에서 탐색: 실루엣, Davies-Bouldin, 여러 시드 ARI(안정성), 상황 장르로 외부 검증. (사전 실험은 k=7, 실루엣 0.195)
-- 군집별 평균 특성을 보고 사람이 이름 붙이기 → `models/cluster_names.json`
-- `NearestNeighbors`(유클리드, 스케일된 8차원 전체) → `models/nn_index.pkl`
-- 상황 장르별 특성 중앙값 → `models/situation_profiles.json`
-- 군집 번호를 붙인 곡 목록 → `datasets/processed/catalog.csv` (clean.csv처럼 CSV로 통일)
-- ⚠️ K-means 라벨을 정답 삼아 지도학습 모델을 다시 학습하는 건 **금지** (순환 구조라 의미 없음)
-- ⚠️ `models/*`, `*.pkl`은 팀 .gitignore에서 제외됨 → 모델 파일을 공유할지, 각자 `train.py`로 생성할지 팀과 정하기
+cat = load_catalog()                        # 78,671곡 + cluster_id, cluster_name, source
+level_to_value("energy", "low")             # 0.432  (단계 → 값, tempo는 slow/mid/fast도 OK)
+level_range("energy", "low")                # (lo, hi) 조건 충족률 계산용
 
-### ③ (선택) ReccoBeats로 최신 K-pop 추가
-- 자세한 단계는 docs 2-3. 핵심: 카탈로그 100곡으로 값이 Spotify와 맞는지 먼저 검증 → 통과하면 scaler·kmeans **재학습 없이** NN 인덱스만 다시 만듦
-- 응답 캐시는 `datasets/cache/` (git 제외), 호출 사이 0.5~1초 대기, 429면 `Retry-After` 따르기
-- 실패하면 화면에 "2022년까지 발매된 곡 기준" 표시
+target = {"danceability": .5, "energy": .43, "valence": .3, "acousticness": .7,
+          "instrumentalness": .1, "speechiness": .04, "tempo": 100, "loudness": -9}
+nn = joblib.load(NN_PATH)
+dist, idx = nn.kneighbors(scale(target), n_neighbors=50)   # idx = cat의 행 번호
+cat.iloc[idx[0]]
 
-## 6. 규칙
+kmeans = joblib.load(KMEANS_PATH)
+kmeans.predict(scale(new_tracks_df))        # 새 곡의 군집 번호 → CLUSTER_NAMES[번호]
+```
+
+| 파일 | 내용 |
+|---|---|
+| `models/cluster_names.json` | 군집 0~5의 이름·설명·곡 수·평균 특성 (OpenAI 스키마의 군집 enum으로 사용) |
+| `models/situation_profiles.json` | sleep·study·party·chill 곡들의 특성 중앙값 → 상황 언급 시 목표 벡터 출발점 |
+| `models/feature_levels.json` | 피처별 단계(very_low~very_high)의 목표값·구간 |
+| `models/model_report.json`, `k_search.json` | 평가 수치 (모델 리포트 페이지용) |
+
+**k=6 군집**: 0 고요한 연주곡 · 1 잔잔한 어쿠스틱 · 2 밝고 신나는 댄스 · 3 리듬·랩 섞인 댄스 · 4 비트 있는 연주곡 · 5 강렬하고 어두운
+- 평가: 실루엣 0.211, Davies-Bouldin 1.387, 안정성 ARI 0.998
+- 외부 검증: sleep 90%→고요한 연주곡, party 70%→밝고 신나는 댄스, study 56%→비트 있는 연주곡, chill 44%→잔잔한 어쿠스틱
+- 사전 실험의 k=7에서 바꾼 이유는 docs 2-2
+
+주의:
+- `scale()`은 저장된 scaler로 transform만 함. **scaler를 다시 fit하는 코드를 만들지 말 것** (`fit_scaler`는 train.py 전용)
+- `NearestNeighbors`는 유클리드 거리. 추천 점수식(코사인 유사도 등)은 추천 엔진 쪽에서 계산
+- K-means 라벨을 정답 삼아 지도학습 모델을 다시 학습하는 건 **금지** (순환 구조라 의미 없음)
+- `train.py`의 `assign_names()`가 군집 평균 특성으로 이름을 찾아 번호를 고정함. 데이터가 바뀌어 규칙이 안 맞으면 assert로 멈춤
+
+## 6. 다음 할 일
+
+1. **모델 리포트 페이지·탐색 페이지 (우리 파트)**: `k_search.json`(엘보우·실루엣 그래프), `model_report.json`(외부 검증 교차표), PCA 2D 분위기 지도
+2. **(선택) ReccoBeats로 최신 K-pop 추가**: 자세한 단계는 docs 2-3. 카탈로그 100곡으로 값이 Spotify와 맞는지 먼저 검증 → 통과하면 scaler·kmeans **재학습 없이** `kmeans.predict`로 군집만 붙이고 NN 인덱스만 다시 만듦. 캐시는 `datasets/cache/`(git 제외), 호출 사이 0.5~1초 대기, 429면 `Retry-After`. 실패하면 화면에 "2022년까지 발매된 곡 기준" 표시
+3. 강사님이 지도학습 모델을 요구하면: 상황 분류(LightGBM, 정답=상황 장르, 아티스트 기준 분할 평가). 사전 실험 macro-F1 0.891
+
+## 7. 규칙
 - API 키는 `.env`에만. 절대 커밋 금지, 채팅에 평문 공유 금지
 - 음원은 사용자가 직접 올린 파일만 분석 (유튜브 등 다운로드 금지)
 - 작업은 브랜치에서 하고 PR로 main에 합치기
 
-## 7. 작업 기록
+## 8. 작업 기록
 | 날짜 | 누가 | 한 일 |
 |---|---|---|
 | 11/27~28 | 현명준 | 정제 구현·테스트, clean.csv 생성, 팀 저장소 구조로 이동 |
+| 11/28 | 현명준 | features.py, k 탐색(k=6 결정), train.py(K-means·NN·상황 프로필·catalog), 테스트 8개 |
