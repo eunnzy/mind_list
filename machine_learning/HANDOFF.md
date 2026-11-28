@@ -1,0 +1,383 @@
+# 데이터·ML 파트 인수인계 (HANDOFF)
+
+> 데이터 정제 ~ ML 모델 파트를 이어서 작업하는 사람용. **이 파일 하나로 지금까지 한 일, 이유, 사용법, 다음 할 일을 다 볼 수 있게** 정리함.
+> 작업하고 나면 **"2. 현재 상태", "10. 다음 할 일", "13. 작업 기록"을 갱신**해 주세요.
+
+---
+
+## 0. 한눈에 보기
+
+```
+dataset.csv (Kaggle, 114,000행)
+   │  machine_learning/data.py        정제 8단계
+   ▼
+clean.csv (78,671곡 × 16컬럼)          ← 저장소에 포함
+   │  machine_learning/features.py    피처 8개 고정 + StandardScaler(1회 fit)
+   ▼
+표준화된 8차원 벡터
+   │  machine_learning/k_search.py    k 4~10 비교 → k=6 결정
+   │  machine_learning/train.py       K-means(k=6) + 최근접 이웃 + 상황 프로필
+   ▼
+catalog.csv + models/*                 ← git 제외, train.py로 각자 생성
+   │
+   ▼  (다른 파트) 추천 엔진이 목표 벡터와 가까운 곡을 찾아 플레이리스트 구성
+```
+
+- **우리 파트의 역할**: 곡 데이터를 깨끗하게 만들고, 곡을 분위기 군집으로 나누고, "목표 특성값과 가까운 곡"을 찾을 수 있는 도구를 만드는 것
+- **추천 점수, OpenAI 연결, 화면**은 다른 파트 담당
+
+---
+
+## 1. 바로 시작하기
+
+```bash
+git clone https://github.com/eunnzy/mind_list.git
+cd mind_list
+python -m venv .venv
+.venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
+pip install -r requrirements.txt
+python -m machine_learning.train       # 모델 생성 (약 30초) → models/, datasets/processed/catalog.csv
+pytest -q                              # 23개 통과하면 OK
+```
+
+- **`models/`와 `catalog.csv`는 git에 안 올라감** → 받은 뒤 `train` 명령을 꼭 한 번 실행. 시드와 군집 번호를 고정해 둬서 누가 돌려도 같은 결과가 나옴
+- **`clean.csv`는 저장소에 들어 있음** → 원본 없이 바로 사용 가능
+- Windows 콘솔에서 한글·독일어 아티스트명 때문에 오류가 나면: PowerShell은 `$env:PYTHONUTF8=1`, bash는 `export PYTHONUTF8=1` 후 실행
+- 정제를 처음부터 다시 돌리고 싶을 때만: Kaggle [Spotify Tracks Dataset](https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset)의 `dataset.csv`를 `datasets/raw/dataset.csv`에 두고 `python -m machine_learning.data` (원본은 git 제외)
+
+**내 결과와 같은지 확인하는 법**: `train` 출력이 아래와 같으면 정상
+```
+k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
+  0 고요한 연주곡     5,685곡 ...
+  ...
+  sleep   364곡 → 고요한 연주곡 90%
+```
+
+---
+
+## 2. 현재 상태
+
+| 항목 | 상태 | 파일 |
+|---|---|---|
+| 데이터 정제 | ✅ 완료 (114,000행 → **78,671곡**) | `machine_learning/data.py`, `datasets/processed/clean.csv`, `clean_steps.json` |
+| 스케일링·단계값 | ✅ 완료 | `machine_learning/features.py` |
+| k 탐색 (4~10) | ✅ 완료 → **k=6** | `machine_learning/k_search.py` |
+| K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
+| 테스트 | ✅ 23개 (정제 15, 피처 5, 모델 3) | `tests/` |
+| 모델 리포트·탐색 페이지 | ⬜ 시작 전 | — |
+| ReccoBeats (최신곡, 선택) | ⬜ 계획만 있음 (10장) | — |
+
+---
+
+## 3. 협업 방법 (Git)
+
+- **main에 바로 push하지 않기.** 브랜치를 따서 작업 → push → PR → 다른 사람이 확인하고 merge
+  ```bash
+  git checkout main && git pull           # 최신 main 받기
+  git checkout -b feature/할일이름          # 기능: feature/... , 수정: fix/...
+  # 작업 → 테스트
+  git add . && git commit -m "무엇을 왜 바꿨는지"
+  git push -u origin feature/할일이름       # GitHub에서 PR 만들기
+  ```
+- PR을 확인받는 중에 고칠 게 생기면 **같은 브랜치에 커밋을 더 push** (PR에 자동 반영, PR을 새로 만들 필요 없음)
+- merge된 뒤 발견한 문제는 새 브랜치 → 새 PR
+- 같은 파일을 두 사람이 동시에 고치면 충돌 → 시작 전에 단톡방에 "○○ 고칠게" 한 줄
+- PR 올리기 전에 `pytest -q` 통과 확인
+
+---
+
+## 4. 데이터 정제 과정 (`machine_learning/data.py`)
+
+### 4-1. 원본
+- Kaggle **Spotify Tracks Dataset** (maharshipandya, BSD 라이선스), **114,000행 × 21컬럼**, 장르 114개 × 장르당 약 1,000곡, 2022년 10월까지
+- 기분·상황을 알려주는 정답 컬럼은 없음. 라벨처럼 쓸 수 있는 건 `track_genre`뿐
+
+### 4-2. 사용하는 오디오 피처 8개
+스포티파이가 음원을 분석해 계산한 값. tempo·loudness 외에는 0~1.
+
+| 피처 | 뜻 | 높으면 / 낮으면 |
+|---|---|---|
+| danceability | 춤추기 좋은 정도 (박자가 일정한지, 비트가 뚜렷한지) | 댄스·힙합·로파이 / 클래식·앰비언트 |
+| energy | 강렬하고 활동적인 느낌 | 메탈·EDM / 발라드·피아노 |
+| valence | 밝기 (행복 ↔ 슬픔·어두움) | 신나는 팝 / 슬픈 곡 |
+| acousticness | 어쿠스틱 악기로 연주했을 가능성 | 통기타·피아노 / 전자음 |
+| instrumentalness | 보컬이 없을 가능성 (0.5 넘으면 연주곡) | 연주곡·로파이 / 노래 |
+| speechiness | 말소리 비율 (0.33~0.66 랩, 0.66 이상 말 위주) | 랩 / 일반 노래 |
+| tempo | 빠르기 (BPM, 30~243) | 빠른 곡 / 느린 곡 |
+| loudness | 평균 음량 (dB, -35~4.5) | 0 근처: 팝·록 / -20 이하: 잔잔한 연주곡 |
+
+헷갈리기 쉬운 점
+- **energy ≠ 기분 좋음.** 밝기는 valence. 메탈은 energy 높고 valence 낮음. 백색소음도 energy 0.9 이상
+- **danceability ≠ 신남.** 박자가 일정하면 높음 → 공부용 로파이도 높음
+- energy와 loudness는 같이 움직이고(상관 0.76), energy와 acousticness는 반대(-0.75)
+
+### 4-3. 드롭한 컬럼과 이유
+| 컬럼 | 이유 |
+|---|---|
+| `Unnamed: 0` | CSV 행 번호, 의미 없음 |
+| `liveness` | 라이브 녹음 여부라 분위기와 무관. 넣으면 '라이브 곡' 군집이 따로 생김 |
+| `key` | 조성. 분위기와 직접 관계가 적고 ReccoBeats에 없음 |
+| `mode` | 장조/단조. 넣으면 실루엣이 0.191→0.180으로 떨어짐. ReccoBeats에 없음 |
+| `time_signature` | 거의 다 4/4라 정보 없음 |
+| `track_genre` | **삭제가 아니라 변환.** 같은 곡이 여러 장르에 중복 등록 → 곡당 장르 목록 `genres`로 합침 |
+
+`popularity`, `explicit`, `duration_ms`는 남기지만 모델 입력이 아니라 필터·점수 보정용.
+
+### 4-4. 결측
+- 결측은 **1행뿐** (곡명·아티스트·앨범이 동시에 빔) → **행 삭제**. 화면에 띄울 수 없고 채울 근거도 없음
+
+### 4-5. 이상치
+| 대상 | 처리 | 이유 | 수 |
+|---|---|---|---|
+| tempo = 0 | 제거 | 측정 실패값 | 145 |
+| 1분 미만·10분 초과 | 제거 | 효과음·인트로·1시간 믹스 | 1,277 |
+| speechiness > 0.66 | 제거 | 낭독·코미디·팟캐스트 | 813 |
+| 백색소음·자연음 | 제거 | 음악이 아님. 두면 '잠잘 때' 추천에 고에너지 소음이 섞임 | 437 |
+| loudness < -35dB | -35로 clip (행 유지) | 극단값이 표준화를 왜곡하지 않게 | 139곡 수정 |
+
+그대로 둔 것: popularity=0(실제로 덜 알려진 곡), instrumentalness 쏠림(보컬곡이 많은 진짜 분포, 로그 변환은 실루엣을 0.191→0.174로 떨어뜨림), 0.66 이하 speechiness(랩의 실제 특성), 넓은 tempo 범위, loudness 0dB 초과(크게 마스터링된 곡)
+
+**백색소음 판정 (시행착오 있었음)**
+- 처음엔 'noise' 키워드 → Kill The Noise, Extreme Noise Terror 같은 **실제 밴드 717행**이 걸림
+- 그래서 3가지 규칙 조합으로 변경
+  1. 아티스트 이름에 '소리 이름' 구절 (white noise, rain sounds, rauschen, ocean waves 등). 아티스트를 `;`로 나눠 한 명씩 검사
+  2. 곡명 키워드(white noise, loopable 등)는 **연주곡(instrumentalness > 0.5)일 때만** → 'Brown Noise'라는 데스메탈 노래 보호
+  3. **sleep 장르 안에서만** energy > 0.5 & valence < 0.05 → 빗소리·벽난로 소리. 전체 장르에 걸면 메탈·테크노 1,468곡이 잘못 걸림
+
+### 4-6. 단계별 결과
+| 단계 | 내용 | 남은 곡 |
+|---|---|---|
+| 원본 | | 114,000 |
+| 1 | 곡명·아티스트 결측 제거 | 113,999 |
+| 2 | 인기도 순 정렬 후 track_id 중복 제거 (장르는 `genres` 목록으로 보존) | 89,740 |
+| 3 | 곡명+아티스트가 같은 다른 버전은 인기도 최고만 | 81,343 |
+| 4 | tempo = 0 제거 | 81,198 |
+| 5 | 1~10분만 | 79,921 |
+| 6 | speechiness > 0.66 제거 | 79,108 |
+| 7 | 백색소음·자연음 제거 | **78,671** |
+| 8 | loudness -35 clip | 78,671 |
+
+- 가장 많이 줄어든 건 **중복**(2·3단계 32,656행). 같은 곡이 여러 장르, 싱글·앨범·리마스터 버전으로 따로 있었음
+- 정제 후 상황 장르 곡 수: sleep **364** / study 994 / party 790 / chill 932. sleep은 소음을 걷어내니 자장가·크리스마스 캐럴 비중이 큼
+- 데이터가 2022년까지라 최신곡이 없고 한글 곡명은 16곡 정도
+
+### 4-7. clean.csv 읽는 법 (꼭 지킬 것)
+```python
+from machine_learning.data import load_clean
+df = load_clean()          # 78,671행 × 16컬럼
+```
+- **`pd.read_csv`로 직접 읽지 말 것.** CSV에는 리스트를 못 넣어서 `genres`를 `"dance;pop"`처럼 `;`로 이어 저장함. `load_clean()`이 리스트로 되돌리고 `explicit`을 bool로, `track_id` 등을 문자열로 맞춤
+- 컬럼: `track_id, track_name, artists, album_name, genres, popularity, explicit, duration_ms` + 피처 8개
+- 인코딩 `utf-8-sig` (엑셀에서 열어도 안 깨짐). `artists`는 여러 명이면 `;`로 구분된 문자열
+
+---
+
+## 5. 모델 구현 과정
+
+### 5-1. 스케일링 (`features.py`)
+- **왜**: 피처 단위가 다름. 대부분 0~1인데 tempo는 30~243이라 그대로 두면 거리 계산이 tempo에 끌려감
+- **방법**: `StandardScaler` (평균 0, 표준편차 1). 로그 변환·energy+loudness 병합도 사전 실험했지만 개선이 없어 안 씀
+- **원칙**: `clean.csv` 78,671곡으로 **딱 1번만 fit** → `models/scaler.pkl`. 이후 데이터셋 곡·새 곡·목표 벡터 모두 **저장된 scaler로 transform만**. 다시 fit하면 기준 공간이 바뀌어서 저장된 K-means·NN과 안 맞음
+- 모든 입력은 `to_feature_frame()`을 거침: 피처 8개만, 순서 고정, float, 빠지거나 빈 값이면 에러
+
+### 5-2. 단계 → 값 (`features.py`, `models/feature_levels.json`)
+- OpenAI는 숫자를 지어내지 않고 **단계만** 고름 (very_low / low / mid / high / very_high, tempo는 slow·mid·fast도 가능)
+- 우리 코드가 카탈로그 분위수로 숫자로 바꿈. 목표값은 구간의 중앙 분위수(= 그 구간 곡들의 중앙값)
+
+| 단계 | very_low | low | mid | high | very_high |
+|---|---|---|---|---|---|
+| 분위수 구간 | 0~10% | 10~35% | 35~65% | 65~90% | 90~100% |
+| energy | 0.145 | 0.432 | 0.679 | 0.871 | 0.971 |
+| valence | 0.069 | 0.228 | 0.454 | 0.703 | 0.910 |
+| tempo (BPM) | 77.8 | 97.4 | 122.9 | 144.0 | 175.0 |
+
+- `level_range()`는 구간(lo~hi)을 돌려줌 → "조건 충족률(목표 범위를 만족하는 곡 비율)" 계산용
+- ⚠️ instrumentalness는 보컬곡이 많아 very_low·low·mid가 모두 0 근처. "연주곡 원함"은 high·very_high로만 구분됨
+
+### 5-3. k 정하기 (`k_search.py` → `models/k_search.json`)
+- k를 4~10으로 모두 학습해서 4가지 지표로 비교. `python -m machine_learning.k_search` (약 1분)
+  - **실루엣**(↑): 군집이 잘 나뉘었는지 (-1~1)
+  - **Davies-Bouldin**(↓): 군집끼리 겹치는 정도
+  - **안정성 ARI**(↑): 시드를 바꿔 다시 학습해도 같은 군집이 나오는지 (1이면 동일)
+  - **상황 NMI**(↑): 상황 장르(sleep·study·party·chill)와 군집이 얼마나 겹치는지. 장르는 학습에 안 쓰고 검증에만 사용
+
+| k | 4 | 5 | **6** | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|
+| 실루엣 | 0.193 | 0.200 | **0.211** | 0.194 | 0.178 | 0.181 | 0.178 |
+| Davies-Bouldin | 1.562 | 1.482 | **1.387** | 1.390 | 1.469 | 1.494 | 1.479 |
+| 안정성 ARI | 0.989 | 0.995 | **0.998** | 0.993 | 0.986 | 0.987 | 0.647 |
+| 상황 NMI | 0.211 | 0.260 | 0.396 | 0.377 | 0.384 | 0.423 | 0.414 |
+
+**k=6으로 결정 (원래 계획은 사전 실험 기준 k=7 → 변경)**
+1. 실루엣·DB·안정성 세 지표 모두 k=6이 최고, 상황 NMI도 k=7보다 높음
+2. k=6과 k=7의 군집 평균을 직접 비교 → k=7은 '강렬한 곡'을 **템포(108 vs 162 BPM)로만** 둘로 쪼갬. 분위기 차이가 아니라 해석 이점이 없음
+3. k=9·10은 NMI가 조금 높지만 실루엣이 낮고, k=10은 안정성이 0.647로 무너짐
+- 실루엣 0.2대는 낮은 편이지만, 음악 특성은 경계 없이 연속적이라 생기는 자연스러운 현상 (발표 때 설명 필요)
+
+### 5-4. K-means 학습과 군집 이름 (`train.py`)
+- 표준화된 8개 피처로 `KMeans(n_clusters=6, n_init=10, random_state=42)`. `genres`는 입력에 넣지 않음
+- **군집 번호 고정**: K-means 번호는 실행 환경에 따라 바뀔 수 있음. 그래서 군집 평균(원래 단위)을 보고 특징이 뚜렷한 순서로 이름을 찾고(`assign_names()`), 번호를 아래 표 순서로 바꿔 저장(`reorder_kmeans()`). 저장된 모델의 `predict()`도 이 번호를 돌려줌
+  - 에너지 최저 → 고요한 연주곡 / 연주곡 비중 최고 → 비트 있는 연주곡 / 말소리 최고 → 리듬·랩 / 밝기 최고 → 밝고 신나는 댄스 / 어쿠스틱 최고 → 잔잔한 어쿠스틱 / 나머지 → 강렬하고 어두운
+
+| 번호 | 이름 | 곡 수 | energy | valence | acoustic | instr | speech | 대표 장르 |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 고요한 연주곡 | 5,685 | 0.16 | 0.19 | 0.88 | 0.78 | 0.05 | new-age, ambient, piano, classical |
+| 1 | 잔잔한 어쿠스틱 | 16,310 | 0.38 | 0.39 | 0.68 | 0.03 | 0.05 | tango, cantopop, romance, acoustic |
+| 2 | 밝고 신나는 댄스 | 22,876 | 0.73 | 0.71 | 0.23 | 0.02 | 0.06 | forro, salsa, samba, party |
+| 3 | 리듬·랩 섞인 댄스 | 5,780 | 0.68 | 0.55 | 0.27 | 0.04 | 0.31 | j-dance, dancehall, funk |
+| 4 | 비트 있는 연주곡 | 9,538 | 0.74 | 0.35 | 0.11 | 0.79 | 0.07 | minimal-techno, techno, study |
+| 5 | 강렬하고 어두운 | 18,482 | 0.82 | 0.36 | 0.07 | 0.04 | 0.07 | metalcore, heavy-metal, grunge |
+
+### 5-5. 평가 (`models/model_report.json`)
+- 실루엣 **0.211**, Davies-Bouldin **1.387**, 안정성 ARI **0.998**
+- **외부 검증**: 학습에 안 쓴 상황 장르가 어느 군집에 몰리는지 (상황 장르가 하나뿐인 곡만)
+
+| 상황 장르 | 가장 많이 간 군집 | 비율 | 사전 실험(k=7) |
+|---|---|---|---|
+| sleep | 고요한 연주곡 | **90%** | 80% |
+| party | 밝고 신나는 댄스 | **70%** | 66% |
+| study | 비트 있는 연주곡 | 56% | 57% |
+| chill | 잔잔한 어쿠스틱 | 44% | 38% |
+
+- chill이 약한 건 chill 장르 자체가 여러 분위기를 섞고 있어서 (밝은 댄스 20%, 리듬·랩 12%, 고요한 연주곡 12%)
+
+### 5-6. 최근접 이웃 (`models/nn_index.pkl`)
+- `NearestNeighbors(metric="euclidean")`, 표준화 8차원 **전체에서** 검색. 군집 안으로 제한하지 않음 (경계 근처의 비슷한 곡을 놓치지 않게). 군집은 필터·추천 이유 설명에 사용
+- 결과 인덱스 = `catalog.csv`의 행 번호
+- 확인: "Someone Like You" → Let Her Go(0.33), 陀飛輪(0.37), Iris(0.38), 命運(0.39), Two(0.41) — 사전 실험과 같음
+- ⚠️ 언어가 섞임 (영어 곡에 중국어 곡). 장르 필터·인기도 가중·아티스트 제한은 추천 엔진 파트에서 처리
+
+### 5-7. 상황 참고 프로필 (`models/situation_profiles.json`)
+- 모델이 아니라 통계. 상황 장르가 붙은 곡들의 특성 **중앙값**
+- 사용자가 상황을 말하면 목표 벡터의 출발점으로 씀 (LLM 상식을 데이터로 보정)
+
+| 상황 | 곡 수 | energy | valence | danceability | acoustic | instr | tempo |
+|---|---|---|---|---|---|---|---|
+| sleep | 364 | 0.04 | 0.06 | 0.17 | 0.97 | 0.86 | 79 |
+| study | 994 | 0.40 | 0.38 | **0.70** | 0.57 | 0.87 | 92 |
+| party | 790 | 0.91 | 0.71 | 0.68 | 0.05 | 0.00 | 132 |
+| chill | 932 | 0.41 | 0.36 | 0.67 | 0.57 | 0.00 | 115 |
+
+- 재밌는 점: study의 danceability가 높음 (로파이 비트). "공부 = 조용한 곡"이라는 상식과 다름 → 데이터로 보정하는 이유
+
+### 5-8. catalog.csv
+- `clean.csv` + `cluster_id`, `cluster_name`, `source`(="dataset"). `load_catalog()`로 읽기
+- ReccoBeats 곡을 추가하면 `source="reccobeats"`
+
+### 5-9. 하지 않은 것 (발표 질문 대비)
+- **K-means 라벨을 정답 삼아 분류 모델 학습 X.** 사전 실험에서 정확도 98.4%가 나왔지만 자기 결과를 다시 맞히는 순환 구조라 의미 없음
+- **`genres`는 어떤 모델에도 입력으로 넣지 않음** (K-means: 사후 검증용 / 추천: 필터·표시용)
+- 지도학습 상황 분류 모델은 현재 제외 (라벨 4종뿐, 추천 구조상 필수 아님). 요구되면 10장 참고
+
+---
+
+## 6. 모델 사용법 (다른 파트에 넘길 내용)
+
+```python
+import joblib
+from machine_learning.data import load_catalog
+from machine_learning.features import scale, level_to_value, level_range
+from machine_learning.train import CLUSTER_NAMES, KMEANS_PATH, NN_PATH
+
+cat = load_catalog()                        # 78,671곡 + cluster_id, cluster_name, source
+level_to_value("energy", "low")             # 0.432
+level_range("energy", "low")                # (0.256, 0.554)
+
+target = {"danceability": .5, "energy": .43, "valence": .3, "acousticness": .7,
+          "instrumentalness": .1, "speechiness": .04, "tempo": 100, "loudness": -9}
+nn = joblib.load(NN_PATH)
+dist, idx = nn.kneighbors(scale(target), n_neighbors=50)   # idx = cat의 행 번호
+cat.iloc[idx[0]]
+
+kmeans = joblib.load(KMEANS_PATH)
+kmeans.predict(scale(new_tracks_df))        # 새 곡의 군집 번호 → CLUSTER_NAMES[번호]
+```
+
+주의
+- `scale()`은 저장된 scaler로 transform만 함. **scaler를 다시 fit하는 코드 금지** (`fit_scaler`는 train.py 전용)
+- NN은 유클리드 거리. 추천 점수식(코사인 유사도·인기도 가중 등)은 추천 엔진에서 계산
+- `train.py`의 `assign_names()`는 데이터가 바뀌어 이름 규칙이 안 맞으면 assert로 멈춤 → 군집 평균을 다시 보고 규칙 조정
+
+---
+
+## 7. 파일 지도
+
+| 경로 | 내용 | git |
+|---|---|---|
+| `machine_learning/data.py` | 정제 규칙, `load_clean()`, `load_catalog()` | ✅ |
+| `machine_learning/features.py` | `FEATURES`, `to_feature_frame()`, scaler, 단계→값 | ✅ |
+| `machine_learning/k_search.py` | k 4~10 비교 실험 | ✅ |
+| `machine_learning/train.py` | 모델·catalog 생성 | ✅ |
+| `tests/test_data.py`, `test_features.py`, `test_train.py` | 테스트 23개 | ✅ |
+| `datasets/processed/clean.csv`, `clean_steps.json` | 정제 결과, 단계별 곡 수 | ✅ |
+| `datasets/raw/dataset.csv` | Kaggle 원본 | ❌ |
+| `datasets/processed/catalog.csv` | clean + 군집 | ❌ (train으로 생성) |
+| `models/scaler.pkl`, `kmeans.pkl`, `nn_index.pkl` | 모델 | ❌ (train으로 생성) |
+| `models/cluster_names.json` | 군집 번호·이름·설명·평균 특성 | ❌ |
+| `models/feature_levels.json` | 단계 → 값 표 | ❌ |
+| `models/situation_profiles.json` | 상황별 특성 중앙값 | ❌ |
+| `models/model_report.json`, `k_search.json` | 평가 수치 (리포트 페이지용) | ❌ |
+| `docs/데이터정제_모델계획.md` | 같은 내용의 발표·보고서용 정리본 | ✅ |
+
+---
+
+## 8. 아는 한계
+
+- 실루엣 0.21 → 음악 특성은 연속적이라 군집 경계가 뚜렷하지 않음
+- chill은 한 군집으로 44%만 모임
+- 비슷한 곡 검색에 언어가 섞임 (추천 엔진에서 필터)
+- 데이터가 2022년 10월까지, 한국 곡이 거의 없음 → ReccoBeats로 보완 계획
+- 팀 `requrirements.txt`에 버전이 안 적혀 있어서 scikit-learn 버전이 다르면 결과가 조금 다를 수 있음 (군집 이름·번호는 규칙으로 고정되지만 곡 수는 약간 달라질 수 있음)
+
+---
+
+## 9. 남은 결정
+
+- [ ] requirements 버전 고정 (작성자 환경: Python 3.12.10, pandas 3.1.1, numpy 2.5.5, scikit-learn 1.9.1, joblib 1.6.0)
+- [ ] 파일명 오타: `requrirements.txt` → `requirements.txt`, `.env .example` → `.env.example` (팀원이 만든 파일이라 팀 확인 후)
+- [ ] 강사님 확인: 비지도 K-means를 "ML 모델"로 인정하는지 → 아니면 지도학습 상황 분류 추가
+
+---
+
+## 10. 다음 할 일
+
+### ① 모델 리포트·탐색 페이지 (우리 파트)
+- `k_search.json` → 엘보우(inertia)·실루엣 그래프
+- `model_report.json` → 상황 장르 × 군집 교차표 (외부 검증)
+- `cluster_names.json` → 군집별 평균 특성 레이더 차트
+- PCA 2D 분위기 지도 (곡을 점으로, 군집별 색)
+
+### ② (선택) ReccoBeats로 최신 K-pop 추가
+- **왜**: 데이터셋은 2022년에서 멈춰 있음. 스포티파이는 2024년 11월부터 오디오 특성 API를 막음. ReccoBeats는 같은 방식의 특성값을 무료로 제공 (API 키 불필요). 우리 피처 8개가 전부 있음
+- 엔드포인트(문서 기준, 실제 호출로 확인 필요): `GET /v1/track?ids=...`(트랙 조회), `GET /v1/track/{id}/audio-features`(특성값)
+- 단계
+  1. **호출 확인**: Spotify ID로 바로 되는지, 응답 필드·단위, 429가 얼마나 빨리 걸리는지. 안 되면 여기서 접음
+  2. **호출 모듈**: ID 묶음 조회, 결과를 `datasets/cache/`에 곡마다 저장(git 제외), 요청 사이 0.5~1초 대기, 429면 `Retry-After`만큼 기다렸다 재시도
+  3. **값 검증**: 카탈로그에 이미 있는 곡 100개를 조회해 원본과 비교
+     - 상관 ≥ 0.95이고 평균 차이 < 0.1σ → 그대로
+     - 상관 ≥ 0.8 → 선형 보정 `원본 ≈ a·RB + b` (70곡으로 구하고 30곡으로 검증)
+     - 상관 < 0.8 → 그 피처는 안 씀. tempo는 절반·두 배 오측정 따로 확인
+  4. **통과 시**: 최신 K-pop 300~500곡 → 보정 → `scale()` → `kmeans.predict()` → catalog에 `source="reccobeats"`로 추가. **scaler·K-means는 재학습하지 않고 NN 인덱스만 다시 만듦**
+  5. **실패 시**: 화면에 "2022년까지 발매된 곡 기준" 표시, 발표에서 한계로 소개
+- 음원 분석 API는 사용자가 직접 올린 파일만 (유튜브 등에서 받은 음원 금지, 저작권)
+
+### ③ 지도학습 모델을 요구받으면
+- 상황 분류: LightGBM, 정답 = 상황 장르(장르 2개 이상 겹치는 곡 제외), **아티스트 기준 분할**로 평가. 사전 실험 macro-F1 0.891
+
+---
+
+## 11. 규칙
+- API 키는 `.env`에만. 절대 커밋 금지, 채팅에 평문 공유 금지
+- 음원은 사용자가 직접 올린 파일만 분석
+- 작업은 브랜치 → PR → 확인 후 merge (3장)
+
+## 12. 참고
+- 정리본(노션): https://clammy-manatee-598.notion.site/4261d13a3f7e81208c48e4104d9b2ad4
+- 첫 PR: https://github.com/eunnzy/mind_list/pull/1
+
+## 13. 작업 기록
+| 날짜 | 누가 | 한 일 |
+|---|---|---|
+| 11/27 | 현명준 | 정제 구현·테스트 15개, 백색소음 판정 규칙 확정 |
+| 11/28 | 현명준 | clean.csv 형식으로 변경, 팀 저장소 구조로 이동, PR #1 |
+| 11/28 | 현명준 | features.py, k 탐색(k=7 → k=6 변경), train.py(K-means·NN·상황 프로필·catalog), 테스트 8개, HANDOFF 단일 문서화 |
