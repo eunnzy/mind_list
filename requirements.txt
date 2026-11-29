@@ -1,11 +1,13 @@
-# 공통 라이브러리 (필요시 추가)
-openai
-python-dotenv
-streamlit
-pandas
-numpy
-scikit-learn
-joblib
-pytest
-requests
-altair
+# 공통 라이브러리 (필요시 추가) — 버전 고정: 팀원끼리 모델 결과를 똑같이 맞추기 위해
+# 확인 환경: Python 3.12
+openai==3.60.0
+python-dotenv==1.2.4
+streamlit==1.67.0
+pandas==3.1.1
+numpy==2.5.5
+scikit-learn==1.9.1
+joblib==1.6.0
+requests==2.34.2
+altair==6.3.0
+plotly==7.2.0
+pytest==9.2.0
