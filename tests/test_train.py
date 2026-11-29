@@ -7,7 +7,8 @@ from sklearn.cluster import KMeans
 from machine_learning.data import CATALOG_PATH, load_catalog
 from machine_learning.features import FEATURES, scale
 from machine_learning.train import (
-    CLUSTER_NAMES, CLUSTER_NAMES_PATH, K, KMEANS_PATH, NN_PATH, assign_names, reorder_kmeans,
+    CLUSTER_NAMES, CLUSTER_NAMES_PATH, K, KMEANS_PATH, N_PROTOTYPES, NN_PATH, PROFILES_PATH,
+    assign_names, reorder_kmeans, retrieve,
 )
 
 
@@ -43,6 +44,13 @@ def test_reorder_kmeans_keeps_predict_consistent_with_labels():
     assert (km.predict(X) == km.labels_).all()
 
 
+def test_retrieve_splits_picks_by_share():
+    X = np.array([[0.0], [0.1], [0.2], [10.0], [10.1], [50.0]])
+    pool = np.arange(len(X))
+    out = retrieve(X, pool, np.array([[0.0], [10.0]]), np.array([0.6, 0.4]), n=5)
+    assert set(out) == {0, 1, 2, 3, 4}  # 0 근처 3곡 + 10 근처 2곡, 50은 안 뽑힘
+
+
 built = pytest.mark.skipif(
     not (CATALOG_PATH.exists() and KMEANS_PATH.exists() and NN_PATH.exists()),
     reason="python -m machine_learning.train 먼저 실행",
@@ -65,3 +73,13 @@ def test_saved_models_agree_with_catalog():
     _, idx = nn.kneighbors(scale(sample.head(5)), n_neighbors=1)
     assert (idx[:, 0] == sample.head(5).index.to_numpy()).all()  # 자기 자신이 가장 가까움
     assert CLUSTER_NAMES_PATH.exists()
+
+
+@built
+def test_situation_profiles_have_prototypes():
+    import json
+    profiles = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
+    for p in profiles.values():
+        assert len(p["prototypes"]) == N_PROTOTYPES
+        assert abs(sum(q["share"] for q in p["prototypes"]) - 1) < 0.01
+        assert set(p["prototypes"][0]["values"]) == set(FEATURES)

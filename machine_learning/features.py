@@ -34,6 +34,17 @@ LEVEL_BANDS: dict[str, tuple[float, float]] = {
     "very_high": (90, 100),
 }
 LEVELS = list(LEVEL_BANDS)
+
+# 값이 0 근처에 몰린 피처: 곡의 67%가 instrumentalness < 0.01이라 분위수로 자르면
+# very_low·low·mid가 전부 0이 된다. 그래서 very_low = '거의 0인 곡'(보컬곡)으로 따로 두고,
+# 나머지 4단계는 기준값 이상인 곡들만 4등분한다.
+ZERO_HEAVY: dict[str, float] = {"instrumentalness": 0.01}
+NONZERO_BANDS: dict[str, tuple[float, float]] = {
+    "low": (0, 25),
+    "mid": (25, 50),
+    "high": (50, 75),
+    "very_high": (75, 100),
+}
 # 스키마의 tempo 단계(slow|mid|fast)도 받는다
 LEVEL_ALIASES = {"slow": "low", "fast": "high"}
 
@@ -57,10 +68,13 @@ def fit_scaler(catalog: pd.DataFrame, path: Path = SCALER_PATH) -> StandardScale
     scaler = StandardScaler().fit(to_feature_frame(catalog))
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(scaler, path)
+    load_scaler.cache_clear()  # 새로 만들었으니 예전 캐시 버림
     return scaler
 
 
+@lru_cache(maxsize=4)
 def load_scaler(path: Path = SCALER_PATH) -> StandardScaler:
+    """한 번 읽으면 메모리에 둔다 (추천할 때마다 파일을 다시 읽지 않게)."""
     if not path.exists():
         raise FileNotFoundError(f"{path} 없음 → python -m machine_learning.train 먼저 실행")
     return joblib.load(path)
@@ -76,17 +90,30 @@ def scale(data, scaler: StandardScaler | None = None) -> np.ndarray:
 def build_feature_levels(catalog: pd.DataFrame) -> dict:
     """피처별 단계의 목표값(value)과 구간(lo~hi)을 카탈로그 분위수로 계산."""
     X = to_feature_frame(catalog)
-    table = {}
-    for f in FEATURES:
-        col = X[f]
-        table[f] = {
+
+    def bands(col: pd.Series, spec: dict[str, tuple[float, float]]) -> dict:
+        return {
             level: {
                 "value": round(float(col.quantile((lo + hi) / 200)), 4),
                 "lo": round(float(col.quantile(lo / 100)), 4),
                 "hi": round(float(col.quantile(hi / 100)), 4),
             }
-            for level, (lo, hi) in LEVEL_BANDS.items()
+            for level, (lo, hi) in spec.items()
         }
+
+    table = {}
+    for f in FEATURES:
+        col = X[f]
+        if f in ZERO_HEAVY:
+            thr = ZERO_HEAVY[f]
+            zero, rest = col[col < thr], col[col >= thr]
+            table[f] = {
+                "very_low": {"value": round(float(zero.median()), 4), "lo": round(float(col.min()), 4), "hi": thr},
+                **bands(rest, NONZERO_BANDS),
+            }
+            table[f]["low"]["lo"] = thr
+        else:
+            table[f] = bands(col, LEVEL_BANDS)
     return table
 
 
