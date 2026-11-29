@@ -9,9 +9,10 @@ from pydantic import BaseModel
 # 사용자 의도 유형
 IntentType = Literal[
     "recommend_list",       # 추천
-    "find_similar_list",    # 유사곡
+    "find_similar_tracks",  # 유사곡
     "classify_track",       # 곡 분석
-    "search_info"           # web search 
+    "search_info",          # web search 
+    "unknown"               # 미정의    
 ]
 
 # 오디오 피처 단계
