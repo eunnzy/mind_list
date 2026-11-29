@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 # 사용자 의도 유형
 IntentType = Literal[
-    "recommend_list",       # 추천
+    "recommend_playlist",       # 추천
     "find_similar_tracks",  # 유사곡
     "classify_track",       # 곡 분석
     "search_info",          # web search 
