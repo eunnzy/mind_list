@@ -7,3 +7,5 @@ numpy
 scikit-learn
 joblib
 pytest
+requests
+altair
