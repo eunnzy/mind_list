@@ -1,0 +1,223 @@
+
+import json
+
+from agent.profile_builder import RecommendationProfile
+
+
+# OpenAI Function Calling 도구 정의
+RECOMMENDATION_TOOLS = [
+    {
+        "type": "function",
+        "name": "recommend_playlist",
+        "description": "사용자의 감정과 상황에 맞는 플레이리스트를 추천한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "type": "function",
+        "name": "find_similar_tracks",
+        "description": "사용자가 지정한 곡과 음악적 특성이 유사한 곡을 추천한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "track_name": {
+                    "type": "string",
+                    "description": "기준 곡 제목",
+                },
+                "artist": {
+                    "type": ["string", "null"],
+                    "description": "기준 아티스트 이름. 모르면 null",
+                },
+            },
+            "required": ["track_name", "artist"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "type": "function",
+        "name": "analyze_track",
+        "description": "특정 곡의 분위기와 오디오 피처를 분석한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "track_name": {
+                    "type": "string",
+                    "description": "분석할 곡 제목",
+                },
+                "artist": {
+                    "type": ["string", "null"],
+                    "description": "아티스트 이름. 모르면 null",
+                },
+            },
+            "required": ["track_name", "artist"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+]
+
+
+def recommend_playlist(
+    profile: RecommendationProfile
+) -> dict:
+    """B파트 플레이리스트 추천 함수를 호출한다."""
+
+    from recommendation.playlist import (
+        recommend_playlist as engine_recommend_playlist
+    )
+
+    return engine_recommend_playlist(
+        levels=profile.levels,
+        n=profile.length,
+        flow=profile.flow,
+        by=profile.by,
+        allow_explicit=profile.allow_explicit,
+    )
+
+
+def find_similar_tracks(
+    track_name: str,
+    artist: str | None,
+    profile: RecommendationProfile,
+) -> dict:
+    """B파트 유사곡 추천 함수를 호출한다."""
+
+    from recommendation.tools import (
+        find_similar_tracks as engine_find_similar_tracks
+    )
+
+    return engine_find_similar_tracks(
+        track_name=track_name,
+        artist=artist,
+        n=profile.length,
+    )
+
+
+def analyze_track(
+    track_name: str,
+    artist: str | None,
+) -> dict:
+    """B파트 개별 곡 분석 함수를 호출한다."""
+
+    from recommendation.tools import (
+        analyze_track as engine_analyze_track
+    )
+
+    return engine_analyze_track(
+        track_name=track_name,
+        artist=artist,
+    )
+
+
+def extract_track_arguments(
+    arguments: dict
+) -> tuple[str, str | None]:
+    """곡 제목과 아티스트 인자를 검사한다."""
+
+    track_name = arguments.get("track_name")
+    artist = arguments.get("artist")
+
+    if not isinstance(track_name, str) or not track_name.strip():
+        raise ValueError("곡 제목이 필요합니다.")
+
+    if artist is not None and not isinstance(artist, str):
+        raise ValueError("아티스트 이름은 문자열이어야 합니다.")
+
+    if artist is not None:
+        artist = artist.strip() or None
+
+    return track_name.strip(), artist
+
+
+def execute_tool(
+    tool_name: str,
+    arguments: dict,
+    profile: RecommendationProfile,
+) -> dict:
+    """호출된 Tool 이름에 따라 실제 함수를 실행한다."""
+
+    if tool_name == "recommend_playlist":
+        return recommend_playlist(profile)
+
+    if tool_name == "find_similar_tracks":
+        track_name, artist = extract_track_arguments(arguments)
+
+        return find_similar_tracks(
+            track_name=track_name,
+            artist=artist,
+            profile=profile,
+        )
+
+    if tool_name == "analyze_track":
+        track_name, artist = extract_track_arguments(arguments)
+
+        return analyze_track(
+            track_name=track_name,
+            artist=artist,
+        )
+
+    raise ValueError(f"지원하지 않는 Tool입니다: {tool_name}")
+
+
+def serialize_result(result: dict) -> str:
+    """추천 및 분석 결과를 JSON 문자열로 변환한다."""
+
+    return json.dumps(
+        result,
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+
+
+def process_tool_calls(
+    response,
+    profile: RecommendationProfile,
+) -> tuple[list[dict], dict, list[str]]:
+    """GPT의 Function Call을 실행하고 결과를 반환한다."""
+
+    tool_outputs = []
+    artifacts = {}
+    tool_calls = []
+
+    for item in response.output:
+
+        if item.type != "function_call":
+            continue
+
+        arguments = json.loads(item.arguments)
+
+        result = execute_tool(
+            tool_name=item.name,
+            arguments=arguments,
+            profile=profile,
+        )
+
+        output = serialize_result(result)
+
+        # 프론트엔드에 전달할 실제 결과
+        if item.name == "recommend_playlist":
+            artifacts["playlist"] = result
+
+        elif item.name == "find_similar_tracks":
+            artifacts["similar_tracks"] = result
+
+        elif item.name == "analyze_track":
+            artifacts["track_analysis"] = result
+
+        # 실행된 Tool 기록
+        tool_calls.append(item.name)
+
+        # GPT에 전달할 함수 실행 결과
+        tool_outputs.append({
+            "type": "function_call_output",
+            "call_id": item.call_id,
+            "output": output,
+        })
+
+    return tool_outputs, artifacts, tool_calls
