@@ -35,13 +35,15 @@ git clone https://github.com/eunnzy/mind_list.git
 cd mind_list
 python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
-pip install -r requrirements.txt
-python -m machine_learning.train       # 모델 생성 (약 30초) → models/, datasets/processed/catalog.csv
-pytest -q                              # 23개 통과하면 OK
+pip install -r requirements.txt        # 버전 고정됨 (Python 3.12 기준)
+python -m machine_learning.train       # 모델 생성 (약 10초) → models/, datasets/processed/catalog.csv
+pytest -q                              # 26개 통과하면 OK
 ```
 
 - **`models/`와 `catalog.csv`는 git에 안 올라감** → 받은 뒤 `train` 명령을 꼭 한 번 실행. 시드와 군집 번호를 고정해 둬서 누가 돌려도 같은 결과가 나옴
 - **`clean.csv`는 저장소에 들어 있음** → 원본 없이 바로 사용 가능
+- **꼭 프로젝트 폴더(`mind_list`) 안에서 실행.** 다른 폴더에서 치면 `requirements.txt`·`machine_learning`을 못 찾음
+- `activate`가 안 되거나(PowerShell 실행 정책) 헷갈리면 가상환경 Python을 직접 지정: `.venv\Scripts\python.exe -m machine_learning.train` (다른 명령도 `python` 자리에 `.venv\Scripts\python.exe`)
 - Windows 콘솔에서 한글·독일어 아티스트명 때문에 오류가 나면: PowerShell은 `$env:PYTHONUTF8=1`, bash는 `export PYTHONUTF8=1` 후 실행
 - 정제를 처음부터 다시 돌리고 싶을 때만: Kaggle [Spotify Tracks Dataset](https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset)의 `dataset.csv`를 `datasets/raw/dataset.csv`에 두고 `python -m machine_learning.data` (원본은 git 제외)
 
@@ -50,7 +52,7 @@ pytest -q                              # 23개 통과하면 OK
 k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
   0 고요한 연주곡     5,685곡 ...
   ...
-  sleep   364곡 → 고요한 연주곡 90%
+  sleep   364곡 → 고요한 연주곡 90%   상위50 적중 32% → 대표점3개 51% (무작위 0.2%)
 ```
 
 ---
@@ -63,8 +65,9 @@ k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
 | 스케일링·단계값 | ✅ 완료 | `machine_learning/features.py` |
 | k 탐색 (4~10) | ✅ 완료 → **k=6** | `machine_learning/k_search.py` |
 | K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
-| 테스트 | ✅ 23개 (정제 15, 피처 5, 모델 3) | `tests/` |
-| 모델 리포트·탐색 페이지 | ⬜ 시작 전 | — |
+| 상황 대표점 3개 (추천 적중률 개선) | ✅ 완료 (5-7) | `machine_learning/train.py` |
+| 테스트 | ✅ 26개 (정제 15, 피처 6, 모델 5) | `tests/` |
+| 모델 평가 수치 | ✅ `train` 실행 시 자동 저장 (실루엣·DB·ARI·외부 검증·상황 적중률) | `models/model_report.json` |
 | ReccoBeats (최신곡, 선택) | ⬜ 계획만 있음 (10장) | — |
 
 ---
@@ -192,7 +195,9 @@ df = load_clean()          # 78,671행 × 16컬럼
 | tempo (BPM) | 77.8 | 97.4 | 122.9 | 144.0 | 175.0 |
 
 - `level_range()`는 구간(lo~hi)을 돌려줌 → "조건 충족률(목표 범위를 만족하는 곡 비율)" 계산용
-- ⚠️ instrumentalness는 보컬곡이 많아 very_low·low·mid가 모두 0 근처. "연주곡 원함"은 high·very_high로만 구분됨
+- **instrumentalness는 따로 처리**: 곡의 67%가 0.01 미만이라 위 구간으로 자르면 very_low·low·mid가 전부 0이 됨 (OpenAI가 low를 고르든 mid를 고르든 결과가 같아지는 문제)
+  → very_low = 0.01 미만(보컬곡), 나머지 4단계는 0.01 이상인 곡만 4등분 (`ZERO_HEAVY`)
+  → 값: **0 / 0.038 / 0.383 / 0.818 / 0.919** (전에는 0 / 0 / 0.0001 / 0.253 / 0.91)
 
 ### 5-3. k 정하기 (`k_search.py` → `models/k_search.json`)
 - k를 4~10으로 모두 학습해서 4가지 지표로 비교. `python -m machine_learning.k_search` (약 1분)
@@ -248,7 +253,7 @@ df = load_clean()          # 78,671행 × 16컬럼
 - ⚠️ 언어가 섞임 (영어 곡에 중국어 곡). 장르 필터·인기도 가중·아티스트 제한은 추천 엔진 파트에서 처리
 
 ### 5-7. 상황 참고 프로필 (`models/situation_profiles.json`)
-- 모델이 아니라 통계. 상황 장르가 붙은 곡들의 특성 **중앙값**
+- 모델이 아니라 통계. 상황 장르가 붙은 곡들의 특성 **중앙값**(`median`) + **대표점 3개**(`prototypes`)
 - 사용자가 상황을 말하면 목표 벡터의 출발점으로 씀 (LLM 상식을 데이터로 보정)
 
 | 상황 | 곡 수 | energy | valence | danceability | acoustic | instr | tempo |
@@ -259,6 +264,22 @@ df = load_clean()          # 78,671행 × 16컬럼
 | chill | 932 | 0.41 | 0.36 | 0.67 | 0.57 | 0.00 | 115 |
 
 - 재밌는 점: study의 danceability가 높음 (로파이 비트). "공부 = 조용한 곡"이라는 상식과 다름 → 데이터로 보정하는 이유
+
+**개선: 중앙값 1개 → 대표점 3개 (11/29)**
+- 문제: 중앙값 하나로 가까운 곡 50개를 찾아보니 chill은 실제 chill 곡이 1%뿐 (무작위 0.6%와 비슷)
+- 원인: 한 상황 안에 결이 다른 곡이 섞여 있음 (sleep = 피아노 + 자장가 + 앰비언트). 그 가운데 점은 어느 쪽과도 안 닮음
+- 방법: 상황 곡들을 K-means(3개)로 다시 나눠 소군집별 중앙값을 대표점으로 저장. 추천할 때 소군집 비율만큼 나눠 뽑음 (`retrieve()`)
+- 비교한 방법: 평균(중앙값보다 훨씬 나쁨), 피처 가중 거리(sleep만 오르고 party·chill 떨어짐), 대표점 2·3·4개 → **3개가 전체적으로 가장 좋음**
+- 평가: 상황 곡을 반으로 나눠 절반으로 프로필을 만들고 나머지 절반을 맞히는지 (프로필 만든 곡은 후보에서 뺌, 5회 평균). `model_report.json`의 `situation_retrieval`
+
+| 상위 50곡 중 실제 그 상황 곡 | sleep | study | party | chill |
+|---|---|---|---|---|
+| 무작위 | 0.2% | 0.6% | 0.5% | 0.6% |
+| 중앙값 1개 | 32% | 38% | 11% | 1% |
+| **대표점 3개** | **51%** | **44%** | **16%** | **4%** |
+
+- chill은 R&B·팝 위주라 오디오 특성만으로는 일반 팝과 거의 구별이 안 됨 → 모델로 더 올리기 어려움. 대화형 피드백·장르 필터로 보완 (추천 엔진 파트)
+- 사용법: `profiles["sleep"]["prototypes"]` = `[{"share": 0.45, "values": {...8개 피처}}, ...]` (share 큰 순)
 
 ### 5-8. catalog.csv
 - `clean.csv` + `cluster_id`, `cluster_name`, `source`(="dataset"). `load_catalog()`로 읽기
@@ -291,10 +312,19 @@ cat.iloc[idx[0]]
 
 kmeans = joblib.load(KMEANS_PATH)
 kmeans.predict(scale(new_tracks_df))        # 새 곡의 군집 번호 → CLUSTER_NAMES[번호]
+
+# 상황 대표점으로 찾기 (중앙값 1개보다 적중률 높음)
+import json, numpy as np, pandas as pd
+from machine_learning.train import PROFILES_PATH, retrieve
+p = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))["study"]["prototypes"]
+X = scale(cat)                                # 앱에서는 한 번만 계산해 두기
+protos = scale(pd.DataFrame([q["values"] for q in p]))
+rows = retrieve(X, np.arange(len(cat)), protos, np.array([q["share"] for q in p]), n=50)
+cat.iloc[rows]
 ```
 
 주의
-- `scale()`은 저장된 scaler로 transform만 함. **scaler를 다시 fit하는 코드 금지** (`fit_scaler`는 train.py 전용)
+- `scale()`은 저장된 scaler로 transform만 함 (scaler는 처음 한 번만 읽고 메모리에 둠). **scaler를 다시 fit하는 코드 금지** (`fit_scaler`는 train.py 전용)
 - NN은 유클리드 거리. 추천 점수식(코사인 유사도·인기도 가중 등)은 추천 엔진에서 계산
 - `train.py`의 `assign_names()`는 데이터가 바뀌어 이름 규칙이 안 맞으면 assert로 멈춤 → 군집 평균을 다시 보고 규칙 조정
 
@@ -308,15 +338,15 @@ kmeans.predict(scale(new_tracks_df))        # 새 곡의 군집 번호 → CLUST
 | `machine_learning/features.py` | `FEATURES`, `to_feature_frame()`, scaler, 단계→값 | ✅ |
 | `machine_learning/k_search.py` | k 4~10 비교 실험 | ✅ |
 | `machine_learning/train.py` | 모델·catalog 생성 | ✅ |
-| `tests/test_data.py`, `test_features.py`, `test_train.py` | 테스트 23개 | ✅ |
+| `tests/test_data.py`, `test_features.py`, `test_train.py` | 테스트 26개 | ✅ |
 | `datasets/processed/clean.csv`, `clean_steps.json` | 정제 결과, 단계별 곡 수 | ✅ |
 | `datasets/raw/dataset.csv` | Kaggle 원본 | ❌ |
 | `datasets/processed/catalog.csv` | clean + 군집 | ❌ (train으로 생성) |
 | `models/scaler.pkl`, `kmeans.pkl`, `nn_index.pkl` | 모델 | ❌ (train으로 생성) |
 | `models/cluster_names.json` | 군집 번호·이름·설명·평균 특성 | ❌ |
 | `models/feature_levels.json` | 단계 → 값 표 | ❌ |
-| `models/situation_profiles.json` | 상황별 특성 중앙값 | ❌ |
-| `models/model_report.json`, `k_search.json` | 평가 수치 (리포트 페이지용) | ❌ |
+| `models/situation_profiles.json` | 상황별 특성 중앙값 + 대표점 3개 | ❌ |
+| `models/model_report.json`, `k_search.json` | 평가 수치 (보고서·발표 자료용) | ❌ |
 | `docs/데이터정제_모델계획.md` | 같은 내용의 발표·보고서용 정리본 | ✅ |
 
 ---
@@ -324,28 +354,27 @@ kmeans.predict(scale(new_tracks_df))        # 새 곡의 군집 번호 → CLUST
 ## 8. 아는 한계
 
 - 실루엣 0.21 → 음악 특성은 연속적이라 군집 경계가 뚜렷하지 않음
-- chill은 한 군집으로 44%만 모임
+- chill은 한 군집으로 44%만 모이고, 대표점으로 찾아도 적중률 4% (오디오 특성만으로는 일반 팝과 구별이 어려움)
 - 비슷한 곡 검색에 언어가 섞임 (추천 엔진에서 필터)
 - 데이터가 2022년 10월까지, 한국 곡이 거의 없음 → ReccoBeats로 보완 계획
-- 팀 `requrirements.txt`에 버전이 안 적혀 있어서 scikit-learn 버전이 다르면 결과가 조금 다를 수 있음 (군집 이름·번호는 규칙으로 고정되지만 곡 수는 약간 달라질 수 있음)
+- Python 3.12가 아니면 고정한 버전이 설치 안 될 수 있음
 
 ---
 
 ## 9. 남은 결정
 
-- [ ] requirements 버전 고정 (작성자 환경: Python 3.12.10, pandas 3.1.1, numpy 2.5.5, scikit-learn 1.9.1, joblib 1.6.0)
-- [ ] 파일명 오타: `requrirements.txt` → `requirements.txt`, `.env .example` → `.env.example` (팀원이 만든 파일이라 팀 확인 후)
+- [x] requirements 버전 고정 (11/29)
+- [x] 파일명 오타 수정: `requrirements.txt` → `requirements.txt`, `.env .example` → `.env.example` (README에 적힌 이름에 맞춤, 11/29)
 - [ ] 강사님 확인: 비지도 K-means를 "ML 모델"로 인정하는지 → 아니면 지도학습 상황 분류 추가
 
 ---
 
 ## 10. 다음 할 일
 
-### ① 모델 리포트·탐색 페이지 (우리 파트)
-- `k_search.json` → 엘보우(inertia)·실루엣 그래프
-- `model_report.json` → 상황 장르 × 군집 교차표 (외부 검증)
-- `cluster_names.json` → 군집별 평균 특성 레이더 차트
-- PCA 2D 분위기 지도 (곡을 점으로, 군집별 색)
+### ① 모델 평가 (조현 님 노션의 "모델 평가" 단계와 합칠 부분)
+- 이미 있는 것: `models/model_report.json` (실루엣·DB·안정성 ARI·상황 장르 → 군집 외부 검증·상황 적중률), `k_search.json`
+- 그래프는 화면 파트 소관이 아니라 우리 확인용이라 저장소에 안 올림 (보고서·발표용 그림은 이 json으로 그리면 됨)
+- 추가하면 좋은 것: 정제 전후 분포·상관 비교, 장르별 보존율 (조현 님 노션에 있음)
 
 ### ② (선택) ReccoBeats로 최신 K-pop 추가
 - **왜**: 데이터셋은 2022년에서 멈춰 있음. 스포티파이는 2024년 11월부터 오디오 특성 API를 막음. ReccoBeats는 같은 방식의 특성값을 무료로 제공 (API 키 불필요). 우리 피처 8개가 전부 있음
@@ -381,3 +410,4 @@ kmeans.predict(scale(new_tracks_df))        # 새 곡의 군집 번호 → CLUST
 | 11/27 | 현명준 | 정제 구현·테스트 15개, 백색소음 판정 규칙 확정 |
 | 11/28 | 현명준 | clean.csv 형식으로 변경, 팀 저장소 구조로 이동, PR #1 |
 | 11/28 | 현명준 | features.py, k 탐색(k=7 → k=6 변경), train.py(K-means·NN·상황 프로필·catalog), 테스트 8개, HANDOFF 단일 문서화 |
+| 11/29 | 현명준 | requirements 버전 고정·파일명 수정, instrumentalness 단계값 수정, 상황 대표점 3개(적중률 개선), scaler 캐시, 테스트 3개 |
