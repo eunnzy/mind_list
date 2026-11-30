@@ -1,7 +1,9 @@
 """
-    프롬프트와 사용자 입력을 OpenAI API에 전달하여
-    사용자 의도를 분석하고 의도 유형을 반환한다.
-    이전 대화 및 추천 프로필을 활용한 의도 분석을 지원한다.
+프롬프트와 사용자 입력을 OpenAI API에 전달하여
+사용자 의도를 분석하고 의도 유형을 반환한다.
+
+이전 대화, 추천 프로필 및 기본 추천곡 수를
+활용한 의도 분석을 지원한다.
 """
 
 import json
@@ -16,7 +18,8 @@ from agent.profile_builder import RecommendationProfile
 def analyze_intent(
     user_input: str,
     previous_response_id: str | None = None,
-    previous_profile: RecommendationProfile | None = None
+    previous_profile: RecommendationProfile | None = None,
+    default_length: int = 15
 ) -> IntentAnalysis:
     """이전 대화와 사용자 입력을 기반으로 의도를 분석한다."""
 
@@ -24,9 +27,15 @@ def analyze_intent(
     if not user_input.strip():
         raise ValueError("사용자 입력값이 존재하지 않습니다.")
 
+    # 기본 추천곡 수 범위 제한
+    default_length = max(5, min(40, default_length))
+
     # 사용자 입력 및 기존 추천 프로필 구성
     input_data = {
         "user_input": user_input,
+
+        "default_length": default_length,
+
         "previous_profile": (
             asdict(previous_profile)
             if previous_profile is not None
@@ -52,6 +61,8 @@ def analyze_intent(
 
     # 응답 생성 여부 확인
     if analysis is None:
-        raise ValueError("사용자 의도 분석 결과를 생성하지 못했습니다.")
+        raise ValueError(
+            "사용자 의도 분석 결과를 생성하지 못했습니다."
+        )
 
     return analysis
