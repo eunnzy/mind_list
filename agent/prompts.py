@@ -5,6 +5,7 @@
     추천 조건 분석 및 최종 응답 생성에 사용한다.
 """
 
+
 INTENT_ANALYSIS_PROMPT = """
 # 1. 역할
 너는 AI 기반 맞춤형 음악 추천 서비스 Mind List의
@@ -148,6 +149,7 @@ exclude_explicit은 다음 기준으로 분석한다.
 - 추천곡 수
 - Explicit 표시 곡 허용 여부
 - 플레이리스트 재생 흐름
+- 플레이리스트 재생 흐름 기준 오디오 피처
 
 사용자가 특정 조건을 제거하거나 초기화하도록
 요청한 경우 해당 조건을 유지하지 않는다.
@@ -167,6 +169,7 @@ exclude_explicit은 다음 기준으로 분석한다.
 - previous_profile.length → track_count
 - previous_profile.allow_explicit → exclude_explicit
 - previous_profile.flow → flow
+- previous_profile.by → by
 
 allow_explicit과 exclude_explicit은 반대 의미이다.
 
@@ -227,7 +230,7 @@ allow_explicit과 exclude_explicit은 반대 의미이다.
 # 9. 반환 규칙
 
 - 정의된 응답 스키마의 모든 필드를 반환한다.
-- 새로운 요청에서 flow를 제외하고 지정되지 않았거나
+- 새로운 요청에서 flow와 by를 제외하고 지정되지 않았거나
   판단하기 어려운 단일 값은 null로 반환한다.
 - 새로운 요청에서 지정되지 않은 목록은 빈 배열로 반환한다.
 - 후속 추천 요청에서는 유지해야 할 기존 조건도 반환한다.
@@ -237,14 +240,16 @@ allow_explicit과 exclude_explicit은 반대 의미이다.
 - 추천곡 또는 추천 이유를 직접 생성하지 않는다.
 
 ## 플레이리스트 재생 흐름
-- flow: 플레이리스트의 음악 재생 순서
 
-다음 값 중 하나를 선택한다.
+- flow: 플레이리스트의 음악 재생 순서
+- by: 플레이리스트 재생 흐름을 결정하는 오디오 피처
+
+flow는 다음 값 중 하나를 선택한다.
 
 - keep: 기존 추천 순서 유지
-- up: 점점 에너지가 높아지는 흐름
-- down: 점점 에너지가 낮아지는 흐름
-- arc: 중간에 에너지가 높아졌다가 낮아지는 흐름
+- up: 선택한 오디오 피처 값이 점점 높아지는 흐름
+- down: 선택한 오디오 피처 값이 점점 낮아지는 흐름
+- arc: 선택한 오디오 피처 값이 중간에 높아졌다가 낮아지는 흐름
 
 사용자가 재생 흐름을 명시한 경우에 해당 흐름을 적용한다.
 
@@ -260,6 +265,68 @@ allow_explicit과 exclude_explicit은 반대 의미이다.
 플레이리스트 추천 요청이 아닌 경우 keep을 반환한다.
 
 - flow는 반드시 keep, up, down, arc 중 하나를 반환한다.
+
+## 플레이리스트 재생 흐름 기준
+
+by는 다음 오디오 피처 중 하나를 선택한다.
+
+- danceability: 춤추기 좋은 정도
+- energy: 에너지 및 강렬함
+- valence: 음악의 밝기 및 긍정성
+- acousticness: 어쿠스틱 특성
+- instrumentalness: 보컬이 없는 음악적 특성
+- speechiness: 말하는 음성이 포함된 정도
+- tempo: 음악의 빠르기
+- loudness: 음악의 평균 음량
+
+사용자가 재생 흐름의 기준을 명시한 경우
+해당 오디오 피처를 by에 설정한다.
+
+별도의 기준이 없는 새로운 요청에서는
+energy를 기본값으로 사용한다.
+
+후속 추천 요청에서 재생 흐름과 기준의 변경 요청이
+없으면 기존 flow와 by를 유지한다.
+
+새로운 재생 흐름 요청에서 기준이 명확하게
+변경되었다면 현재 요청에 맞는 by를 선택한다.
+
+이전 by가 없거나 null이면 energy를 사용한다.
+
+플레이리스트 추천 요청이 아닌 경우
+flow는 keep, by는 energy를 반환한다.
+
+by는 반드시 허용된 8개 오디오 피처 중
+하나를 반환하며 null을 반환하지 않는다.
+
+## 재생 흐름 분석 예시
+
+- 처음에는 잔잔하다가 점점 신나는 순서
+  → flow: up, by: energy
+
+- 처음에는 신나다가 점점 잔잔해지는 순서
+  → flow: down, by: energy
+
+- 처음과 끝은 잔잔하고 중간에는 신나는 순서
+  → flow: arc, by: energy
+
+- 느린 음악부터 빠른 음악 순서
+  → flow: up, by: tempo
+
+- 빠른 음악부터 느린 음악 순서
+  → flow: down, by: tempo
+
+- 어두운 분위기에서 점점 밝아지는 순서
+  → flow: up, by: valence
+
+- 밝은 분위기에서 점점 어두워지는 순서
+  → flow: down, by: valence
+
+- 조용한 음악부터 음량감이 커지는 순서
+  → flow: up, by: loudness
+
+- 신나는 음악 추천
+  → energy: high, flow: keep, by: energy
 
 # 10. 분석 예시
 
@@ -288,7 +355,8 @@ allow_explicit과 exclude_explicit은 반대 의미이다.
     "preferred_artists": [],
     "track_count": 10,
     "exclude_explicit": null,
-    "flow": "keep"
+    "flow": "keep",
+    "by": "energy"
 }
 
 입력:
@@ -316,7 +384,37 @@ allow_explicit과 exclude_explicit은 반대 의미이다.
     "preferred_artists": [],
     "track_count": null,
     "exclude_explicit": null,
-    "flow": "keep"
+    "flow": "keep",
+    "by": "energy"
+}
+
+입력:
+처음에는 잔잔하다가 점점 신나는 순서로 음악 10곡 추천해 줘.
+
+출력:
+{
+    "intent": "recommend_playlist",
+    "current_emotion": null,
+    "situation": null,
+    "reference_situation": null,
+    "target_mood": "잔잔함에서 신나는 분위기로 변화",
+    "audio_features": {
+        "danceability": null,
+        "energy": null,
+        "valence": null,
+        "acousticness": null,
+        "instrumentalness": null,
+        "speechiness": null,
+        "tempo": null,
+        "loudness": null
+    },
+    "preferred_genres": [],
+    "excluded_genres": [],
+    "preferred_artists": [],
+    "track_count": 10,
+    "exclude_explicit": null,
+    "flow": "up",
+    "by": "energy"
 }
 """
 
