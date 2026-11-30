@@ -1,7 +1,0 @@
-# 아래 참고하여 로컬 환경에 .env 파일을 생성
-# 실제 API Key가 포함된 .env 파일은 GitHub에 업로드 X
-# 환경설정에 필요한 변수는 추가
-
-# open ai api key
-OPENAI_API_KEY=api key 작성
-OPENAI_MODEL=모델 버전
