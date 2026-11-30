@@ -37,7 +37,7 @@ python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt        # 버전 고정됨 (Python 3.12 기준)
 python -m machine_learning.train       # 모델 생성 (약 10초) → models/, datasets/processed/catalog.csv
-pytest -q                              # 27개 통과하면 OK
+pytest -q                              # 31개 통과하면 OK
 ```
 
 - **`models/`와 `catalog.csv`는 git에 안 올라감** → 받은 뒤 `train` 명령을 꼭 한 번 실행. 시드와 군집 번호를 고정해 둬서 누가 돌려도 같은 결과가 나옴
@@ -66,7 +66,8 @@ k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
 | k 탐색 (4~10) | ✅ 완료 → **k=6** | `machine_learning/k_search.py` |
 | K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
 | 상황 대표점 3개 (추천 적중률 개선) | ✅ 완료 (5-7) | `machine_learning/train.py` |
-| 테스트 | ✅ 27개 (정제 15, 피처 6, 모델 5, K-pop 추가 1) | `tests/` |
+| 예시 곡 찾기 → 비슷한 곡 추천 | ✅ 카탈로그 → ReccoBeats 실시간 → 없으면 안내 (6장) | `machine_learning/track_lookup.py` |
+| 테스트 | ✅ 31개 (정제 15, 피처 6, 모델 5, K-pop 추가 1, 예시 곡 4) | `tests/` |
 | 모델 평가 수치 | ✅ `train` 실행 시 자동 저장 (실루엣·DB·ARI·외부 검증·상황 적중률) | `models/model_report.json` |
 | ReccoBeats 최신 K-pop 추가 | ✅ **3,908곡** 추가 (2022-11 이후 1,746곡) → catalog 82,579곡 | `machine_learning/reccobeats.py`, `add_kpop.py`, `datasets/processed/extra_kpop.csv` |
 
@@ -323,6 +324,21 @@ rows = retrieve(X, np.arange(len(cat)), protos, np.array([q["share"] for q in p]
 cat.iloc[rows]
 ```
 
+### 예시 곡으로 추천 ("○○ 같은 곡") — `track_lookup.py`
+```python
+from machine_learning.track_lookup import lookup_track, similar_to_example
+
+out = similar_to_example("Espresso", "Sabrina Carpenter", n=10)
+out["lookup"]["status"]    # catalog / reccobeats / ambiguous / not_found / error
+out["lookup"]["message"]   # 화면에 그대로 보여 줄 문구 (예: "...ReccoBeats에서 새로 분석한 값을 사용했어요.")
+out["lookup"]["candidates"]  # ambiguous일 때 "이 곡 맞나요?" 후보 (아티스트를 안 준 경우)
+out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다른 버전 제외). 못 찾으면 빈 표
+```
+- 순서: ① 카탈로그(데이터셋 + K-pop 추가곡, 제목 괄호 부분·대소문자 무시) → ② ReccoBeats 검색(흔한 제목이면 아티스트 곡 목록에서 재검색) → 특성값 → 저장된 K-means로 군집 판정 → ③ 없으면 `not_found`, 네트워크 오류면 `error` (둘 다 안내 문구 포함, 추천은 멈추지 않음)
+- 속도: 카탈로그 0.1초 미만 / ReccoBeats 처음 2~8초, 같은 곡 두 번째부터 즉시 (캐시)
+- ReccoBeats로 찾은 곡은 catalog에 저장하지 않음 (NN 인덱스를 다시 만들어야 해서)
+- 아티스트 표기가 다르면 못 찾을 수 있음 (예: 'HUNTR/X'는 되지만 'Huntrix'는 안 됨) → not_found 안내로 사용자가 다시 입력
+
 주의
 - `scale()`은 저장된 scaler로 transform만 함 (scaler는 처음 한 번만 읽고 메모리에 둠). **scaler를 다시 fit하는 코드 금지** (`fit_scaler`는 train.py 전용)
 - NN은 유클리드 거리. 추천 점수식(코사인 유사도·인기도 가중 등)은 추천 엔진에서 계산
@@ -342,7 +358,8 @@ cat.iloc[rows]
 | `machine_learning/add_kpop.py` | K-pop 아티스트 71명 수집·정제 → `extra_kpop.csv` | ✅ |
 | `datasets/processed/extra_kpop.csv` | 추가곡 (API 다시 안 불러도 되게 저장소에 포함) | ✅ |
 | `datasets/cache/reccobeats/` | API 응답 캐시 | ❌ |
-| `tests/` | 테스트 27개 | ✅ |
+| `machine_learning/track_lookup.py` | 예시 곡 찾기(`lookup_track`)·비슷한 곡(`similar_to_example`) | ✅ |
+| `tests/` | 테스트 31개 | ✅ |
 | `datasets/processed/clean.csv`, `clean_steps.json` | 정제 결과, 단계별 곡 수 | ✅ |
 | `datasets/raw/dataset.csv` | Kaggle 원본 | ❌ |
 | `datasets/processed/catalog.csv` | clean + 군집 | ❌ (train으로 생성) |
@@ -405,7 +422,7 @@ cat.iloc[rows]
 - 타당성 확인: 추가곡 군집 분포(밝고 신나는 댄스 52%, 강렬 21%, 잔잔 16%, 리듬·랩 8%)가 데이터셋 k-pop 장르 분포(52/14/24/9%)와 비슷
 - 화면 배지: `source=="reccobeats"` → "🆕 ReccoBeats 분석"
 
-**남은 것**: 예시 곡 실시간 조회용 `lookup_track(제목, 아티스트)` (추천 엔진에서 사용), 배지·"최신곡 포함" 토글(UI)
+**남은 것**: 배지·"최신곡 포함" 토글(UI). 예시 곡 실시간 조회는 `track_lookup.py`로 완료 (6장)
 
 ### ③ 지도학습 모델을 요구받으면
 - 상황 분류: LightGBM, 정답 = 상황 장르(장르 2개 이상 겹치는 곡 제외), **아티스트 기준 분할**로 평가. 사전 실험 macro-F1 0.891
@@ -428,4 +445,4 @@ cat.iloc[rows]
 | 11/28 | 현명준 | clean.csv 형식으로 변경, 팀 저장소 구조로 이동, PR #1 |
 | 11/28 | 현명준 | features.py, k 탐색(k=7 → k=6 변경), train.py(K-means·NN·상황 프로필·catalog), 테스트 8개, HANDOFF 단일 문서화 |
 | 11/29 | 현명준 | requirements 버전 고정·파일명 수정, instrumentalness 단계값 수정, 상황 대표점 3개(적중률 개선), scaler 캐시, 테스트 3개 |
-| 11/30 | 현명준 | ReccoBeats API 검증(원본 일치·2023년 56%), K-pop 3,908곡 추가(reccobeats.py·add_kpop.py), train에 추가곡 합치기, 테스트 1개 |
+| 11/30 | 현명준 | ReccoBeats API 검증(원본 일치·2023년 56%), K-pop 3,908곡 추가(reccobeats.py·add_kpop.py), train에 추가곡 합치기, 예시 곡 조회(track_lookup.py), 'NA' 제목 곡 읽기 오류 수정, 테스트 5개 |
