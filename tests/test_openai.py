@@ -1,6 +1,6 @@
 """
     OpenAI API 연결 테스트
-    실행 명령어: python -m test.test_intent_analyzer
+    실행 명령어: python -m tests.test_openai
 """
 from agent.config import client, OPENAI_MODEL
 

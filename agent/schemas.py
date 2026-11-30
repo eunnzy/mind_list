@@ -10,7 +10,7 @@ from pydantic import BaseModel
 IntentType = Literal[
     "recommend_playlist",       # 추천
     "find_similar_tracks",  # 유사곡
-    "classify_track",       # 곡 분석
+    "analyze_track",       # 곡 분석
     "search_info",          # web search 
     "unknown"               # 미정의    
 ]
