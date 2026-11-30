@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
-
-from agent.schemas import IntentAnalysis
+from agent.schemas import IntentAnalysis, PlaylistFlow, FlowFeature
 
 
 @dataclass
@@ -24,8 +23,8 @@ class RecommendationProfile:
 
     # 추천 옵션
     allow_explicit: bool = True
-    flow: str = "keep"
-    by: str = "energy"
+    flow: PlaylistFlow = "keep"
+    by: FlowFeature = "energy"
 
 
 def extract_audio_levels(
@@ -68,4 +67,5 @@ def build_profile(
         preferred_artists=analysis.preferred_artists.copy(),
         allow_explicit=not analysis.exclude_explicit,
         flow=analysis.flow,
+        by=analysis.by,
     )

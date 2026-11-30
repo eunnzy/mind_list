@@ -40,6 +40,19 @@ PlaylistFlow = Literal[
     "arc"       # 중간에 에너지가 높아지는 흐름
 ]
 
+# 분위기 변화 기준 오디오 피처
+# 플레이리스트 흐름 기준 오디오 피처
+FlowFeature = Literal[
+    "danceability",
+    "energy",
+    "valence",
+    "acousticness",
+    "instrumentalness",
+    "speechiness",
+    "tempo",
+    "loudness"
+]
+
 # 오디오 피처별 목표 수준을 정의하는 데이터 모델 
 class AudioFeatures(BaseModel):
     danceability: FeatureLevel | None
@@ -72,4 +85,5 @@ class IntentAnalysis(BaseModel):
     exclude_explicit: bool | None
 
     # 플레이리스트 재생 흐름
-    flow: PlaylistFlow
+    flow: PlaylistFlow | None
+    by: FlowFeature | None
