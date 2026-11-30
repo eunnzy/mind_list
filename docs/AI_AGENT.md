@@ -727,12 +727,12 @@ result = search_music(query)
 
 ### 5-5. Agent 서비스 통합 [구현중]
 
-- 구현 파일: `<span>agent/service.py</span>`
+- 구현 파일: `agent/service.py`
 
 * 구현 상태: 기본 구현 완료
 * 테스트 상태
 
-  * 테스트 파일: `<span>tests/test_agent_service.py</span>`
+  * 테스트 파일: `tests/test_agent_service.py`
   * 테스트 상태: Web Search 실제 API 연동 및 반환  데이터 검증 통과
   * 추천 엔진 및 기타 의도 유형 통합 테스트는 추후 예정
 
