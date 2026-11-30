@@ -383,6 +383,7 @@ Playlist.tracks는 pandas DataFrame 형태이며 다음 필드를 포함한다.
 
 - 구현 파일: `agent/service.py`
 - 함수명: `run_agent()`
+- 구현 상태: 연동 규격 설계 단계
 
 ```python
 turn, ctx = run_agent(
@@ -426,55 +427,61 @@ class AgentContext:
 
 - AgentTurn: 사용자에게 전달할 응답 및 추천 결과
 - AgentContext: 현재 추천 프로필 및 사용자 선호 상태
-- 플레이리스트 생성 시 artifacts["playlist"]에 추천 결과를 저장한다.
 - 일반 대화에서는 기존 플레이리스트를 유지한다.
 - response_id를 활용하여 후속 대화의 맥락을 유지한다.
 - API 또는 추천 엔진 사용이 불가능한 경우 임의의 추천 결과를 생성하지 않는다.
+- 추천 결과의 프론트엔드 전달 형식은 B/D파트와 협의 후 확정한다.
+- 사용자 피드백 및 기존 프로필 수정 기능은 추천 엔진 지원 범위에 따라 구현한다.
 
-# 3. 추가 AI Agent 구현 파일 구성
+# 3. AI Agent 구현 파일 구성
 
-| 파일명             | 담당 기능                                  |
-| ------------------ | ------------------------------------------ |
-| config.py          | OpenAI API 설정                            |
-| schemas.py         | 데이터 스키마 정의                         |
-| prompts.py         | 프롬프트 관리                              |
-| intent_analyzer.py | 사용자 의도 분석                           |
-| profile_builder.py | 추천 목표 프로필 생성 및 수치 변환         |
-| tools.py           | Custom Tool 정의 및 실행                   |
-| search.py          | Web Search                                 |
-| service.py         | AI Agent 전체 기능 연결 및 프론트엔드 연동 |
+| 파일명 | 담당 기능 |
+|---|---|
+| config.py | OpenAI API 설정 |
+| schemas.py | 데이터 스키마 정의 |
+| prompts.py | 프롬프트 관리 |
+| intent_analyzer.py | 사용자 의도 분석 |
+| profile_builder.py | 추천 엔진 연동용 목표 프로필 생성 |
+| tools.py | Custom Tool 정의 및 추천 엔진 호출 |
+| search.py | Web Search 및 출처 추출 |
+| file_search.py | File Search (구현 예정) |
+| service.py | AI Agent 전체 기능 통합 및 프론트엔드 연동 (구현 예정) |
 
 # 4. 연동 및 테스트 계획
 
 ## 4-1. 단계별 개발 계획
 
-| 단계 | 작업 내용                          | 진행 상태      |
-| ---- | ---------------------------------- | -------------- |
-| 1    | B/D파트 연동 규격 설계 및 문서화   | 완료           |
-| 2    | 추천 목표 프로필 생성              | 기본 구현 완료 |
-| 3    | Custom Tool 및 Function Calling    | 기본 구현 완료 |
-| 4    | Web Search 구현                    | 진행 예정      |
-| 5    | Git Commit / Push / PR (중간 공유) | 진행 예정      |
-| 6    | 추천 이유 생성                     | 진행 예정      |
-| 7    | Agent 서비스 통합                  | 진행 예정      |
-| 8    | 자체 테스트                        | 진행 예정      |
-| 9    | 실제 API 및 A/B/D파트 연동 테스트  | 진행 예정      |
-|      |                                    |                |
+| 단계 | 작업 내용 | 진행 상태 |
+|---|---|---|
+| 1 | OpenAI API 환경 설정 및 연결 | 완료 |
+| 2 | 사용자 의도 분석 및 데이터 스키마 | 기본 구현 완료 |
+| 3 | B/D파트 연동 규격 설계 및 문서화 | 협의 중 |
+| 4 | 추천 목표 프로필 생성 | 기본 구현 완료 |
+| 5 | Custom Tool 및 Function Calling 처리 | 기본 구현 완료 |
+| 6 | Web Search 구현 및 API 테스트 | 완료 |
+| 7 | Git Commit / Push / PR (중간 공유) | 진행 중 |
+| 8 | 실제 추천 엔진 연동 테스트 | 진행 예정 |
+| 9 | File Search 구현 | 진행 예정 |
+| 10 | 추천 이유 생성 | 진행 예정 |
+| 11 | Agent 서비스 통합 | 진행 예정 |
+| 12 | A/B/D파트 연동 및 전체 테스트 | 진행 예정 |
 
 ## 4-2. 팀별 연동 계획
 
-- A파트: 모델 학습 및 오디오 피처 수치 변환 검증
-- B파트: 추천 엔진 입출력 규격 확정 및 실제 추천 기능 연동
-- C파트: API Key, 모델, 스키마, 프롬프트 및 Agent 기능 통합
-- D파트: AI Agent 호출 및 반환 규격 확정, 프론트엔드 연동
+- A파트: 학습 모델 및 오디오 피처 데이터 제공
+- B파트: 목표 수치 변환, 추천 엔진 및 음악 분석 기능 제공
+- C파트: 사용자 의도 분석, 추천 목표 프로필 생성, Custom Tool, Web Search, File Search 및 Agent 기능 통합
+- D파트: 사용자 인터페이스 구현 및 AI Agent 연동
 
 ## 4-3. 테스트 계획
 
 - Python 문법 및 import 검사
-- 개별 함수 동작 검증
-- 실제 모델 데이터 기반 추천 프로필 검증
+- 사용자 의도 분석 및 데이터 스키마 검증
+- 추천 목표 프로필 생성 검증
+- 실제 모델 데이터 기반 추천 엔진 연동 테스트
 - Custom Tool 및 Function Calling 동작 검증
 - Web Search 및 출처 반환 검증
+- File Search 및 문서 검색 결과 검증
 - 실제 추천 결과 기반 추천 이유 생성 검증
 - 후속 대화 및 사용자 피드백 처리 검증
 - 예외 처리 및 API 사용 불가 상황 검증
@@ -482,11 +489,11 @@ class AgentContext:
 
 ## 4-4. 코드 공유 및 통합 계획
 
-- 추천 엔진 구현 전까지 C파트 독립 구현 진행
-- Web Search 기본 구현 완료 후 중간 Draft PR 생성
-- 팀별 협의 사항 공유 및 피드백 반영
-- 실제 API 및 추천 엔진 연동 테스트 진행
-- 전체 기능 검증 후 최종 PR 업데이트
+- 기능별 구현 및 개별 테스트 진행
+- Git Commit 및 Push를 통한 중간 작업 공유
+- 팀별 연동 규격 협의 및 피드백 반영
+- 실제 API 및 추천 엔진 연동 테스트
+- 전체 기능 검증 후 PR 업데이트
 - 팀원 코드 리뷰 및 Merge 진행
 
 # 5. 구현 진행 현황
@@ -494,114 +501,267 @@ class AgentContext:
 ### 5-1. 추천 목표 프로필 생성
 
 - 구현 파일: `agent/profile_builder.py`
-- 구현 상태: 기본 구현 완료 (문법 및 import 검사 통과, 실제 모델 데이터 기반 테스트 예정)
+- 구현 상태: 기본 구현 완료
+- 테스트 상태: 문법 및 import 검사 통과
 
-| 함수명                   | 역할                                   |
-| ------------------------ | -------------------------------------- |
-| convert_audio_features() | 오디오 피처 단계값을 실제 수치로 변환  |
-| load_situation_profile() | 상황별 오디오 피처 중앙값 불러오기     |
-| merge_audio_features()   | 상황 참고 수치와 사용자 선호 조건 결합 |
-| build_profile()          | 최종 추천 목표 프로필 생성             |
+#### 구현 내용
 
-- A파트의 level_to_value() 함수 재사용
-- 사용자 선호 조건을 상황 참고 수치보다 우선 적용
-- energy와 valence 미지정 시 데이터 기반 mid 값 적용
-- 추천곡 수 5~40곡 제한
-- 문법 검사 및 import 검사 통과
-- 실제 모델 데이터 기반 테스트는 추후 진행
-- 분위기 변화 및 후속 대화 프로필 수정은 스키마 협의 후 보완
+| 함수명 및 클래스명 | 역할 |
+|---|---|
+| RecommendationProfile | 추천 목표 프로필 정의 |
+| extract_audio_levels() | 지정된 오디오 피처 단계 추출 |
+| build_profile() | 사용자 의도 분석 결과를 추천 목표 프로필로 변환 |
 
-#### 협의 사항
+#### 추천 목표 프로필 구조
 
-- B파트
+```python
+@dataclass
+class RecommendationProfile:
+    levels: dict[str, str]
+    length: int
 
-  - RecommendationProfile 구조 및 공통 클래스 위치 확정
-  - prefs, mood_clusters 처리 방식
-  - 장르, 아티스트, Explicit 제외 조건 지원 여부
-  - 미지정 피처의 기본값 처리 방식
-- C파트
+    current_emotion: str | None = None
+    target_mood: str | None = None
+    situation: str | None = None
+    reference_situation: str | None = None
 
-  - IntentAnalysis 스키마 최종 확정
-  - 시작·종료 energy, valence 필드 추가
-  - 유사 음악 추천을 위한 기준 곡 정보 필드 추가
-  - 후속 대화에 따른 기존 프로필 수정 방식
-- D파트
+    preferred_genres: list[str] = field(default_factory=list)
+    excluded_genres: list[str] = field(default_factory=list)
+    preferred_artists: list[str] = field(default_factory=list)
 
-  - RecommendationProfile 호환성 확인
-  - describe() 메서드 구현 및 프로필 표시 방식
-  - 사용자 피드백 및 기존 프로필 전달 방식
+    allow_explicit: bool = True
+    flow: str = "keep"
+    by: str = "energy"
+```
 
-#### 추후 보완 및 검증
+#### 주요 처리 방식
 
-- 플레이리스트 분위기 변화 기능
-- 후속 대화 기반 프로필 수정
-- 목표 분위기에 따른 군집 번호 설정
-- describe() 메서드 구현
-- A파트 실제 모델 데이터를 활용한 기능 검증
-- B/D파트 연동 테스트
+- 사용자 의도 분석 결과에서 지정된 오디오 피처 단계값만 추출한다.
+- 미지정 피처(null)는 levels에서 제외한다.
+- 실제 오디오 피처 수치 변환은 B파트 추천 엔진에서 수행한다.
+- 미지정 피처는 B파트에서 데이터 중앙값을 활용하여 처리한다.
+- 추천곡 수 기본값은 15곡이며, 5~40곡으로 제한한다.
+- Explicit 제외 요청을 allow_explicit 옵션으로 변환한다.
+- 사용자 감정, 상황 및 음악 선호 정보는 프로필에 저장한다.
+- flow와 by의 기본값은 각각 keep, energy로 설정한다.
+- 실제 추천 엔진 연동 테스트는 추후 진행한다.
 
 ### 5-2. Custom Tool 및 Function Calling
 
 - 구현 파일: `agent/tools.py`
-- 구현 상태: 기본 구현 완료 (문법 및 import 검사 통과, 실제 연동 테스트 예정)
+- 구현 상태: 기본 구현 완료
+- 테스트 상태: 문법, import 및 Tool 등록 검사 통과
 
 #### 구현 내용
 
-| 함수명 및 변수명      | 역할                                      |
-| --------------------- | ----------------------------------------- |
-| RECOMMENDATION_TOOLS  | OpenAI Function Calling 도구 정의         |
-| recommend_playlist()  | B파트 플레이리스트 추천 함수 호출         |
-| find_similar_tracks() | B파트 유사 음악 추천 함수 호출            |
-| execute_tool()        | Tool 이름에 따른 함수 실행 및 입력값 검증 |
-| serialize_playlist()  | 추천 결과를 GPT 전달용 JSON으로 변환      |
-| process_tool_calls()  | Function Call 실행 및 결과 분리           |
+| 함수명 및 변수명 | 역할 |
+|---|---|
+| RECOMMENDATION_TOOLS | OpenAI Function Calling 도구 정의 |
+| recommend_playlist() | B파트 플레이리스트 추천 함수 호출 |
+| find_similar_tracks() | B파트 유사 음악 추천 함수 호출 |
+| analyze_track() | B파트 개별 음악 분석 함수 호출 |
+| extract_track_arguments() | 곡 제목 및 아티스트 입력값 검증 |
+| execute_tool() | Tool 이름에 따른 함수 실행 |
+| serialize_result() | 추천 및 분석 결과 JSON 변환 |
+| process_tool_calls() | Function Call 실행 및 결과 분리 |
+
+#### Custom Tool 구성
+
+| Tool 이름 | 입력값 | 역할 |
+|---|---|---|
+| recommend_playlist | 별도 Tool 인자 없음 | 추천 목표 프로필 기반 플레이리스트 추천 |
+| find_similar_tracks | track_name, artist | 기준 곡과 유사한 음악 추천 |
+| analyze_track | track_name, artist | 개별 음악 특성 분석 |
+
+※ 개별 음악 분석 기능의 최종 서비스 제공 여부는 팀 내 협의 후 결정한다.
+
+#### 추천 엔진 연동
+
+1. 플레이리스트 추천
+
+```python
+from recommendation.playlist import recommend_playlist
+
+result = recommend_playlist(
+    levels=profile.levels,
+    n=profile.length,
+    flow=profile.flow,
+    by=profile.by,
+    allow_explicit=profile.allow_explicit
+)
+```
+
+2. 유사 음악 추천
+
+```python
+from recommendation.tools import find_similar_tracks
+
+result = find_similar_tracks(
+    track_name=track_name,
+    artist=artist,
+    n=profile.length
+)
+```
+
+3. 개별 음악 분석
+
+```python
+from recommendation.tools import analyze_track
+
+result = analyze_track(
+    track_name=track_name,
+    artist=artist
+)
+```
+
+#### Function Calling 처리
 
 - OpenAI Responses API 기반 Custom Tool 정의
-- 추천 목표 프로필 및 사용자 피드백 정보 전달
+- strict 모드를 활용한 Tool 입력 규격 관리
 - 지연 import를 활용한 추천 엔진 연결
 - 기준 곡 제목 및 아티스트 입력값 검증
-- 실제 추천 결과와 GPT 전달용 JSON 데이터 분리
+- 추천 및 분석 결과를 JSON 문자열로 변환
+- 실제 추천 결과와 GPT 전달용 데이터 분리
 - call_id 기반 Function Calling 결과 반환
 - 실행한 Tool 이름 기록
-- 문법 및 import 검사 통과
 
-#### 협의 사항
+```python
+tool_outputs, artifacts, tool_calls = process_tool_calls(
+    response=response,
+    profile=profile
+)
+```
 
-- B파트
+| 반환값 | 설명 |
+|---|---|
+| tool_outputs | GPT에 전달할 Function Calling 실행 결과 |
+| artifacts | 실제 추천 및 분석 결과 |
+| tool_calls | 실행한 Tool 이름 목록 |
 
-  - recommendation/engine.py 파일 경로 확정
-  - make_playlist(), find_similar_tracks() 함수 입출력 규격 확정
-  - Playlist 반환 객체 및 DataFrame 필드 확정
-  - 기준 곡이 데이터셋에 존재하지 않을 경우 처리 방식
-  - 동일한 제목의 곡이 여러 개 존재할 경우 처리 방식
-  - 아티스트 미지정 시 검색 방식
-  - 기준 곡의 특성과 사용자 선호 조건 간 우선순위
-- C파트
+#### artifacts 구성
 
-  - 사용자 의도 분석 결과와 Custom Tool 연결 방식
-  - 기준 곡 제목 및 아티스트 정보 추출 방식
-  - classify_track() 기능 추가 여부
-  - Function Calling 실행 및 예외 처리 방식
-- D파트
+| 키 | 저장 내용 |
+|---|---|
+| playlist | 플레이리스트 추천 결과 |
+| similar_tracks | 유사 음악 추천 결과 |
+| track_analysis | 개별 음악 분석 결과 |
 
-  - artifacts["playlist"]를 통한 실제 추천 결과 전달
-  - tool_calls를 활용한 실행 도구 표시
-  - 추천 실패 및 오류 메시지 표시 방식
+- 추천 엔진은 dict 형태로 결과를 반환한다.
+- 프론트엔드 최종 전달 규격은 D파트와 협의 후 확정한다.
+- 실제 추천 엔진 및 OpenAI Function Calling 연동 테스트는 추후 진행한다.
 
-#### 추후 보완 및 검증
+### 5-3. Web Search
 
+- 구현 파일: `agent/search.py`
+- 구현 상태: 기본 구현 완료
+- 테스트 상태: 실제 OpenAI API 검색 및 출처 반환 확인
+
+#### 구현 내용
+
+| 함수명 및 변수명 | 역할 |
+|---|---|
+| WEB_SEARCH_TOOL | OpenAI Web Search 도구 정의 |
+| extract_sources() | 검색 결과 출처 추출 |
+| search_music() | 음악 관련 외부 정보 검색 |
+
+#### 호출 방식
+
+```python
+result = search_music(query)
+```
+
+#### 반환값 구조
+
+| 필드명 | 설명 |
+|---|---|
+| text | 검색 결과 응답 |
+| sources | 출처 제목 및 URL 목록 |
+| response_id | OpenAI 응답 ID |
+
+#### 주요 기능
+
+- 음악 및 아티스트 관련 외부 정보 검색
+- 음악 추천에 활용할 외부 근거 검색
+- 검색 결과의 출처 제목 및 URL 추출
+- 중복 출처 제거
+- 검색 결과 및 OpenAI 응답 ID 반환
+
+#### 활용 원칙
+
+- 실제 음악 선정은 B파트 추천 엔진에서 수행한다.
+- Web Search는 외부 음악 정보 및 추천 근거 확인에 활용한다.
+- 검색 결과를 실제 데이터셋에 존재하는 추천곡으로 간주하지 않는다.
+- 사용자 요청에 따라 필요한 경우 검색 기능을 실행한다.
+- Agent 서비스 통합은 추후 진행한다.
+
+### 5-4. File Search [구현 예정]
+
+- OpenAI File Search 기반 내부 문서 검색
+- 음악 추천 판단 및 설명에 활용할 참고 문서 검색
+- 검색 대상 문서 및 활용 범위는 팀 내 협의 후 확정
+- 실제 추천곡 선정은 B파트 추천 엔진에서 수행
+
+### 5-5. Agent 서비스 통합 [구현 예정]
+
+- 구현 파일: `agent/service.py`
+
+#### 주요 처리 흐름
+
+1. 사용자 자연어 입력
+2. 사용자 의도 분석
+3. 추천 목표 프로필 생성
+4. 사용자 의도에 따른 Custom Tool 또는 검색 기능 실행
+5. 실제 추천 결과 및 검색 근거 수집
+6. GPT를 활용한 추천 이유 및 최종 응답 생성
+7. 프론트엔드에 응답 및 추천 결과 전달
+
+### 5-6. 팀별 협의 사항
+
+#### B파트
+
+- 상황 참고 프로필 적용 방식
+- 선호 및 제외 장르 처리 방식
+- 선호 아티스트 처리 방식
+- 좋아요 및 싫어요 기반 추천 조건 반영
+- 유사곡 추천 시 Explicit 제외 조건 적용
+- 플레이리스트 분위기 변화 및 정렬 옵션 활용
+
+#### C파트
+
+- IntentAnalysis 스키마 및 프롬프트 확정
+- 사용자 의도 분석 결과와 Custom Tool 연결
+- 기준 곡 제목 및 아티스트 정보 추출
+- classify_track 의도와 analyze_track Tool 연결 여부
+- 후속 대화에 따른 기존 프로필 수정
+- Web Search 및 File Search 실행 기준
+- Function Calling 예외 처리 및 반복 호출 제어
+- Agent 서비스 통합
+
+#### D파트
+
+- RecommendationProfile 구조 호환성
+- 추천 결과 dict 및 DataFrame 변환 방식
+- 플레이리스트 및 유사곡 추천 결과 전달 규격
+- 프로필 표시 및 사용자 조건 수정 방식
+- 사용자 피드백 전달 및 반영 방식
+- 추천 실패 및 오류 메시지 표시
+
+### 5-7. 추후 보완 및 검증
+
+- 실제 B파트 추천 엔진 연동 테스트
+- 추천 목표 프로필 생성 동작 검증
 - 실제 OpenAI API Function Calling 테스트
-- B파트 추천 엔진 연동 테스트
 - 추천 결과 JSON 변환 검증
-- 중복 및 다중 Tool 호출 제어
-- 추천 실패 및 기준 곡 검색 실패 예외 처리
-- service.py에서 Tool 실행 결과를 GPT에 재전달
-- D파트 플레이리스트 출력 연동 테스트
+- 추천 실패 및 기준 곡 검색 실패 처리
+- File Search 구현 및 검색 결과 검증
+- service.py 전체 기능 통합
+- 실제 추천 결과 기반 추천 이유 생성
+- D파트 프론트엔드 연동 및 전체 기능 테스트
 
 # 작업 기록
 
-| **작업일자** | **담당자** | **기록**                                                                                                                                                                                                                                                             |
-| ------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 11.29              | 정은지           | • OpenAI API 환경 설정 및 연동<br />• 테스트A파트 산출물 분석 및 OpenAI Agent 설계<br />• 사용자 의도 분석 기준 정의 및 프롬프트 구현·테스트 (초안)<br />• 목표 프로필 JSON 입출력 명세 작성<br />• Pydantic 기반 데이터 스키마 정의 (진행 중)                       |
-| 11.29              | 박석진           | • A파트 산출물 및 D파트 연동 요구사항 분석<br />• B파트 추천 엔진 입출력 규격 설계• D파트 AI Agent 연동 규격 설계<br />• 추천 목표 프로필 클래스 구현<br />• 오디오 피처 수치 변환 및 상황 참고 프로필 결합<br />• profile_builder.py 구현 및 문법·import 검사 완료 |
-| 11.30              | 박석진           | • Custom Tool 정의 및 추천 엔진 호출 로직 구현• Function Calling 응답 처리 및 추천 결과 JSON 변환 구현<br />• tools.py 문법 및 import 검사 완료                                                                                                                         |
+| 작업일자 | 담당자 | 기록                                                                                                                                                                                                                                                                                                                                      |
+| -------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 11.29    | 정은지 | • OpenAI API 환경 설정 및 연동<br />• 테스트A파트 산출물 분석 및 OpenAI Agent 설계<br />• 사용자 의도 분석 기준 정의 및 프롬프트 구현·테스트 (초안)<br />• 목표 프로필 JSON 입출력 명세 작성<br />• Pydantic 기반 데이터 스키마 정의 (진행 중)                                                                                      |
+| 11.29    | 박석진 | • A파트 산출물 및 D파트 연동 요구사항 분석<br />• B파트 추천 엔진 및 D파트 AI Agent 연동 규격 설계<br />• 추천 목표 프로필 클래스 구현<br />• 오디오 피처 수치 변환 및 상황 참고 프로필 결합<br />• profile_builder.py 구현 및 문법·import 검사 완료                                                                                |
+| 11.30    | 박석진 | • Custom Tool 정의 및 추천 엔진 호출 로직 구현<br />• Function Calling 응답 처리 및 추천 결과 JSON 변환 구현<br />• B파트 추천 엔진 코드 분석 및 연동 구조 개선<br />• profile_builder.py 및 tools.py 수정<br />• Web Search 구현 및 실제 API 테스트<br />• 문법·import 및 Tool 등록 검사 완료<br />• AI Agent 구현 명세 업데이트 |

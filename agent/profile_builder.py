@@ -1,86 +1,54 @@
-import json
 from dataclasses import dataclass, field
 
 from agent.schemas import IntentAnalysis
-from machine_learning.features import MODELS_DIR, level_to_value
 
 
 @dataclass
 class RecommendationProfile:
-    situation: str | None
-    situation_text: str
-
-    # 플레이리스트의 분위기 변화
-    start_energy: float
-    end_energy: float
-    start_valence: float
-    end_valence: float
+    # 음악 특성 단계
+    levels: dict[str, str]
 
     # 추천곡 수
     length: int
 
-    # 오디오 피처 및 음악 선호 조건
-    prefs: dict[str, float] = field(default_factory=dict)
-    mood_clusters: list[int] = field(default_factory=list)
-    genres: list[str] = field(default_factory=list)
+    # 감정 및 상황 정보
+    current_emotion: str | None = None
+    target_mood: str | None = None
+    situation: str | None = None
+    reference_situation: str | None = None
+
+    # 사용자 음악 선호 조건
+    preferred_genres: list[str] = field(default_factory=list)
     excluded_genres: list[str] = field(default_factory=list)
     preferred_artists: list[str] = field(default_factory=list)
-    exclude_explicit: bool | None = None
+
+    # 추천 옵션
+    allow_explicit: bool = True
+    flow: str = "keep"
+    by: str = "energy"
 
 
-def convert_audio_features(analysis: IntentAnalysis) -> dict[str, float]:
-    """오디오 피처 단계값을 실제 수치로 변환한다."""
-    features = {}
+def extract_audio_levels(
+    analysis: IntentAnalysis
+) -> dict[str, str]:
+    """의도 분석 결과에서 지정된 음악 특성 단계만 추출한다."""
 
-    for feature, level in analysis.audio_features.model_dump().items():
-        if level is not None:
-            features[feature] = level_to_value(feature, level)
-
-    return features
-
-
-def load_situation_profile(situation: str | None) -> dict[str, float]:
-    """상황별 오디오 피처 중앙값을 불러온다."""
-    if situation is None:
-        return {}
-
-    path = MODELS_DIR / "situation_profiles.json"
-
-    with path.open("r", encoding="utf-8") as f:
-        profiles = json.load(f)
-
-    return profiles[situation]["median"].copy()
-
-
-def merge_audio_features(analysis: IntentAnalysis) -> dict[str, float]:
-    """상황 참고 수치와 사용자 선호 수치를 결합한다."""
-    features = load_situation_profile(analysis.reference_situation)
-    user_features = convert_audio_features(analysis)
-
-    # 사용자가 직접 요청한 음악 특성을 우선 적용
-    features.update(user_features)
-
-    return features
+    return {
+        feature: level
+        for feature, level in analysis.audio_features.model_dump().items()
+        if level is not None
+    }
 
 
 def build_profile(
     analysis: IntentAnalysis,
     default_length: int = 15
 ) -> RecommendationProfile:
-    """사용자 의도 분석 결과를 추천 목표 프로필로 변환한다."""
-    features = merge_audio_features(analysis)
+    """의도 분석 결과를 추천 엔진 연동용 프로필로 변환한다."""
 
-    # 에너지와 밝기가 지정되지 않았다면 데이터 기반 중간값 사용
-    energy = features.pop("energy", None)
-    valence = features.pop("valence", None)
+    levels = extract_audio_levels(analysis)
 
-    if energy is None:
-        energy = level_to_value("energy", "mid")
-
-    if valence is None:
-        valence = level_to_value("valence", "mid")
-
-    # 추천곡 수 설정 및 범위 제한
+    # 추천곡 수 설정
     length = analysis.track_count
 
     if length is None:
@@ -89,16 +57,14 @@ def build_profile(
     length = max(5, min(40, length))
 
     return RecommendationProfile(
-        situation=analysis.reference_situation,
-        situation_text=analysis.situation or "",
-        start_energy=energy,
-        end_energy=energy,
-        start_valence=valence,
-        end_valence=valence,
+        levels=levels,
         length=length,
-        prefs=features,
-        genres=analysis.preferred_genres.copy(),
+        current_emotion=analysis.current_emotion,
+        target_mood=analysis.target_mood,
+        situation=analysis.situation,
+        reference_situation=analysis.reference_situation,
+        preferred_genres=analysis.preferred_genres.copy(),
         excluded_genres=analysis.excluded_genres.copy(),
         preferred_artists=analysis.preferred_artists.copy(),
-        exclude_explicit=analysis.exclude_explicit,
+        allow_explicit=not analysis.exclude_explicit,
     )
