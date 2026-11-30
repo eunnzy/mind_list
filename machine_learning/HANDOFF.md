@@ -16,10 +16,13 @@ clean.csv (78,671곡 × 16컬럼)          ← 저장소에 포함
    ▼
 표준화된 8차원 벡터
    │  machine_learning/k_search.py    k 4~10 비교 → k=6 결정
-   │  machine_learning/train.py       K-means(k=6) + 최근접 이웃 + 상황 프로필
+   │  machine_learning/train.py       K-means(k=6) + 최근접 이웃 + 상황 프로필(중앙값 + 대표점 3개)
+   │        ▲
+   │        └ extra_kpop.csv (ReccoBeats 최신 K-pop 3,908곡) → 저장된 모델로 군집만 판정해서 합침
    ▼
-catalog.csv + models/*                 ← git 제외, train.py로 각자 생성
+catalog.csv (82,579곡) + models/*      ← git 제외, train.py로 각자 생성
    │
+   ├─ track_lookup.py  예시 곡 찾기: 카탈로그 → ReccoBeats 실시간 → 없으면 안내 → 비슷한 곡
    ▼  (다른 파트) 추천 엔진이 목표 벡터와 가까운 곡을 찾아 플레이리스트 구성
 ```
 
@@ -70,6 +73,20 @@ k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
 | 테스트 | ✅ 31개 (정제 15, 피처 6, 모델 5, K-pop 추가 1, 예시 곡 4) | `tests/` |
 | 모델 평가 수치 | ✅ `train` 실행 시 자동 저장 (실루엣·DB·ARI·외부 검증·상황 적중률) | `models/model_report.json` |
 | ReccoBeats 최신 K-pop 추가 | ✅ **3,908곡** 추가 (2022-11 이후 1,746곡) → catalog 82,579곡 | `machine_learning/reccobeats.py`, `add_kpop.py`, `datasets/processed/extra_kpop.csv` |
+| main 반영 | 정제·모델 기본은 PR #1로 반영. 11/29~30 작업(위 개선·K-pop·예시 곡)은 `feature/model-improvements` 브랜치 → **PR 올려 merge 예정** | — |
+| 조현 님 정제 규칙 통합 | ⏳ 위 브랜치 merge 후 따로 진행 (10장 ④) | — |
+
+### 2-1. 팀 전체 진행 상황 (11/30 16시 기준)
+
+| 파트 | 브랜치 | 상태 |
+|---|---|---|
+| 데이터·ML (우리) | `feature/model-improvements` | 작업 끝, PR 대기. 최신 main과 충돌 없음 |
+| 추천 엔진 | `feature/recommendation` (PR #3) | 리뷰 대기. `load_catalog()`·`scale()` 사용 ✅. 우리 브랜치와 합쳐서 테스트 101개 통과 확인 |
+| AI 에이전트 | `feature/agent-integration`, `feature/agent-service` | 작업 중, PR 없음. agent-service는 우리와 `requirements.txt`만 충돌(`pydantic` 한 줄) |
+| 화면 | `feature/ui` (PR #2) | 더미 데이터 버전 main 반영. 실제 catalog·추천 엔진 연결 전 |
+
+- merge 순서: **우리 → 추천 엔진(PR #3) → 에이전트 → 화면 연결**
+- 화면은 `models/feature_levels.json`·`cluster_names`·`catalog.df`를 받는 형식(`docs/FRONTEND.md`)으로 만들어 둠 → 우리 출력과 맞는 것 확인
 
 ---
 
@@ -283,13 +300,13 @@ df = load_clean()          # 78,671행 × 16컬럼
 - 사용법: `profiles["sleep"]["prototypes"]` = `[{"share": 0.45, "values": {...8개 피처}}, ...]` (share 큰 순)
 
 ### 5-8. catalog.csv
-- `clean.csv` + `cluster_id`, `cluster_name`, `source`(="dataset"). `load_catalog()`로 읽기
-- ReccoBeats 곡을 추가하면 `source="reccobeats"`
+- `clean.csv` + `cluster_id`, `cluster_name`, `source`, `release_date`. **반드시 `load_catalog()`로 읽기** (직접 `read_csv`하면 제목이 "NA"인 곡이 빈 값으로 바뀜)
+- 데이터셋 곡 78,671곡 `source="dataset"`(`release_date` 없음) + K-pop 추가곡 3,908곡 `source="reccobeats"`
 
 ### 5-9. 하지 않은 것 (발표 질문 대비)
 - **K-means 라벨을 정답 삼아 분류 모델 학습 X.** 사전 실험에서 정확도 98.4%가 나왔지만 자기 결과를 다시 맞히는 순환 구조라 의미 없음
 - **`genres`는 어떤 모델에도 입력으로 넣지 않음** (K-means: 사후 검증용 / 추천: 필터·표시용)
-- 지도학습 상황 분류 모델은 현재 제외 (라벨 4종뿐, 추천 구조상 필수 아님). 요구되면 10장 참고
+- 지도학습 상황 분류 모델은 제외 (라벨 4종뿐, 추천 구조상 필수 아님)
 
 ---
 
@@ -387,7 +404,9 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 
 - [x] requirements 버전 고정 (11/29)
 - [x] 파일명 오타 수정: `requrirements.txt` → `requirements.txt`, `.env .example` → `.env.example` (README에 적힌 이름에 맞춤, 11/29)
-- [ ] 강사님 확인: 비지도 K-means를 "ML 모델"로 인정하는지 → 아니면 지도학습 상황 분류 추가
+- [x] ReccoBeats 값 사용 여부: 데이터셋 곡은 원본 일치, 이후 곡은 검증 한계를 명시하고 사용 (11/30)
+- [ ] 조현 님 정제 규칙 통합 시점: **현재 브랜치 먼저 merge → 이후 통합 PR**로 제안 (단톡방 합의 대기, 11/30)
+- [ ] 강사님 확인: 비지도 K-means를 "ML 모델"로 인정하는지
 
 ---
 
@@ -424,8 +443,20 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 
 **남은 것**: 배지·"최신곡 포함" 토글(UI). 예시 곡 실시간 조회는 `track_lookup.py`로 완료 (6장)
 
-### ③ 지도학습 모델을 요구받으면
-- 상황 분류: LightGBM, 정답 = 상황 장르(장르 2개 이상 겹치는 곡 제외), **아티스트 기준 분할**로 평가. 사전 실험 macro-F1 0.891
+### ③ PR 올리고 main에 merge (지금 할 일)
+- 제목: "모델 개선 + 최신 K-pop 3,908곡 추가 + 예시 곡 찾기(ReccoBeats)", base `main` ← `feature/model-improvements`
+- merge 후 팀원 전부 `pip install -r requirements.txt` → `python -m machine_learning.train` 한 번 실행 (catalog 82,579곡 확인)
+- agent-service가 merge될 때 `requirements.txt` 충돌 → 우리 고정 목록에 `pydantic==<버전>` 한 줄 추가로 해결
+
+### ④ 조현 님 정제 규칙 통합 (③ 이후, 새 브랜치 → 새 PR)
+- 조현 님 노션: 78,022곡, 같은 곡 다른 버전 통합, 장르 합치기, 길이 30초 기준 등 → 우리 규칙(78,671곡, 1분~10분)과 차이 비교 후 넣을 규칙 합의
+- 바꾸면 `data.py` → `python -m machine_learning.data` → `train` 순서로 다시 생성. **함수 이름·파일 형식은 그대로**라 다른 파트 코드 수정 불필요
+- 다시 확인할 것: k 탐색 결과(k=6 유지 여부), 군집 이름, 대표점 적중률, `add_kpop.py` 정제 기준도 같은 규칙으로 맞추기, 테스트 수치
+
+### ⑤ 추천 엔진에 예시 곡 찾기 연결 (추천 엔진 담당에게 전달)
+- 지금 PR #3의 `recommendation/tools.py` `find_track()`은 카탈로그 안에서만 찾고 없으면 `None` → 데이터셋에 없는 곡은 추천 불가
+- `machine_learning.track_lookup.lookup_track(title, artist)`을 쓰면 ReccoBeats까지 찾고, 못 찾으면 화면에 보여 줄 `message`를 돌려줌 (6장)
+- 곡명·가수는 스포티파이 표기(영문)여야 찾음 → AI 파트가 "밤편지 / 아이유"를 "Through the Night / IU"로 바꿔 넘기는 방식 협의 필요
 
 ---
 
@@ -437,6 +468,9 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 ## 12. 참고
 - 정리본(노션): https://clammy-manatee-598.notion.site/4261d13a3f7e81208c48e4104d9b2ad4
 - 첫 PR: https://github.com/eunnzy/mind_list/pull/1
+- 현재 작업 브랜치: https://github.com/eunnzy/mind_list/tree/feature/model-improvements
+- 추천 엔진 PR: https://github.com/eunnzy/mind_list/pull/3
+- ReccoBeats API: https://api.reccobeats.com/v1 (사이트 https://reccobeats.com)
 
 ## 13. 작업 기록
 | 날짜 | 누가 | 한 일 |
@@ -446,3 +480,4 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 | 11/28 | 현명준 | features.py, k 탐색(k=7 → k=6 변경), train.py(K-means·NN·상황 프로필·catalog), 테스트 8개, HANDOFF 단일 문서화 |
 | 11/29 | 현명준 | requirements 버전 고정·파일명 수정, instrumentalness 단계값 수정, 상황 대표점 3개(적중률 개선), scaler 캐시, 테스트 3개 |
 | 11/30 | 현명준 | ReccoBeats API 검증(원본 일치·2023년 56%), K-pop 3,908곡 추가(reccobeats.py·add_kpop.py), train에 추가곡 합치기, 예시 곡 조회(track_lookup.py), 'NA' 제목 곡 읽기 오류 수정, 테스트 5개 |
+| 11/30 | 현명준 | 최신 main 충돌 확인(없음), 팀 브랜치 점검(추천 엔진과 합쳐 테스트 101개 통과, agent-service와 requirements 충돌), merge 후 조현 님 정제 통합 순서 제안, HANDOFF 갱신 |
