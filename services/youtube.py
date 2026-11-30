@@ -9,6 +9,8 @@
 - 곡 하나 찾기 = 검색(search.list) 100 + 재생 가능 확인(videos.list) 1 = 101
 - 15곡 재생목록 ≈ 1,515 → 하루 10,000 이면 약 6번 (미국 태평양 시간 자정에 초기화)
 - find_video 는 결과를 기억(lru_cache)하므로 서버가 켜져 있는 동안 같은 곡은 다시 쓰지 않는다
+  (단, 쿼터 초과 · 네트워크 오류로 실패한 경우는 기억하지 않는다 → 쿼터가 풀리면 다시 찾는다)
+- 쿼터 초과(403 quotaExceeded)를 한 번 받으면 QUOTA_BLOCK 동안 API 를 부르지 않고 검색 링크로 대신한다
 - 현재 사용량: Google Cloud 콘솔 → API 및 서비스 → YouTube Data API v3 → 할당량
 
 [주소 종류]
@@ -19,6 +21,7 @@
 from __future__ import annotations
 
 import html                                        # &amp; 같은 HTML 표기를 원래 글자로
+import time
 from concurrent.futures import ThreadPoolExecutor  # 여러 곡을 동시에 검색
 from dataclasses import dataclass
 from functools import lru_cache                    # 같은 곡은 한 번만 검색 (쿼터 절약)
@@ -32,6 +35,53 @@ SEARCH_API = "https://www.googleapis.com/youtube/v3/search"   # 영상 검색 (�
 VIDEOS_API = "https://www.googleapis.com/youtube/v3/videos"   # 영상 상세 정보 (쿼터 1, 최대 50개 한 번에)
 YOUTUBE_REGION = "KR"   # 이 나라에서 재생 가능한 영상만 고른다
 TIMEOUT = 6
+# 쿼터 초과로 판단하는 403 응답의 reason 값들
+QUOTA_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
+# 쿼터 초과를 받은 뒤 API 를 부르지 않는 시간(초). 하루 쿼터는 미국 태평양 시간 자정(한국 오후 4~5시)에 풀린다
+QUOTA_BLOCK = 30 * 60
+QUOTA_MESSAGE = ("YouTube 하루 사용량(쿼터)을 다 써서 일부 곡의 영상을 찾지 못했어요. "
+                 "곡을 누르면 YouTube 검색 결과로 열려요. 쿼터는 매일 오후 4~5시에 초기화돼요.")
+
+# 쿼터 초과로 막힌 동안의 종료 시각 (모든 세션이 공유. 서버를 재시작하면 0)
+_quota_blocked_until = 0.0
+
+
+class YouTubeAPIError(RuntimeError):
+    """API 호출 실패 (네트워크 오류 등). '영상이 없음'과 달리 다음에 다시 시도해야 하므로 캐시하지 않는다."""
+
+
+class YouTubeQuotaError(YouTubeAPIError):
+    """하루 쿼터 초과 (403 quotaExceeded)."""
+
+
+def quota_blocked() -> bool:
+    """쿼터 초과로 막혀 있으면 True."""
+    return time.time() < _quota_blocked_until
+
+
+def _get(url: str, params: dict) -> dict:
+    """YouTube Data API GET. 쿼터 초과면 YouTubeQuotaError, 그 밖의 실패는 YouTubeAPIError."""
+    global _quota_blocked_until
+    if quota_blocked():
+        raise YouTubeQuotaError("YouTube 쿼터 초과 (차단 중)")
+    try:
+        r = requests.get(url, params=params, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise YouTubeAPIError(f"YouTube 요청 실패: {e}") from e
+    if r.status_code == 403:
+        try:
+            reasons = {e.get("reason") for e in r.json().get("error", {}).get("errors", [])}
+        except (ValueError, AttributeError):
+            reasons = set()
+        if reasons & QUOTA_REASONS:
+            _quota_blocked_until = time.time() + QUOTA_BLOCK
+            raise YouTubeQuotaError("YouTube 쿼터 초과")
+    if not r.ok:
+        raise YouTubeAPIError(f"YouTube API 오류 ({r.status_code})")
+    try:
+        return r.json()
+    except ValueError as e:
+        raise YouTubeAPIError("YouTube 응답이 JSON 이 아님") from e
 
 
 # 찾은 영상 하나. frozen=True → 만든 뒤 바뀌지 않아 캐시에 넣어 공유해도 안전
@@ -82,15 +132,12 @@ def _playable_ids(video_ids: list[str]) -> set[str]:
 
     검색 결과에는 임베드가 막혔거나, 연령 제한이거나, 한국에서 차단된 영상이 섞여 있다.
     이런 영상이 재생목록에 들어가면 플레이어에 '이 동영상은 볼 수 없습니다'가 뜬다.
+    확인 자체가 실패하면 YouTubeAPIError 를 그대로 올린다 (확인 안 된 영상을 통과시키지 않는다).
     """
-    try:
-        # 여러 영상 ID 를 쉼표로 이어 한 번에 조회 → 영상 수와 상관없이 쿼터 1
-        r = requests.get(VIDEOS_API, timeout=TIMEOUT, params={
-            "part": "status,contentDetails", "id": ",".join(video_ids), "key": YOUTUBE_API_KEY})
-        r.raise_for_status()
-        items = r.json().get("items", [])
-    except (requests.RequestException, ValueError):
-        return set(video_ids)      # 확인 자체가 실패하면 걸러내지 않는다
+    # 여러 영상 ID 를 쉼표로 이어 한 번에 조회 → 영상 수와 상관없이 쿼터 1
+    items = _get(VIDEOS_API, {
+        "part": "status,contentDetails", "id": ",".join(video_ids), "key": YOUTUBE_API_KEY,
+    }).get("items", [])
     ok = set()
     for it in items:
         st, cd = it.get("status", {}), it.get("contentDetails", {})
@@ -109,12 +156,14 @@ def _playable_ids(video_ids: list[str]) -> set[str]:
 
 
 # lru_cache: (제목, 아티스트)가 같으면 검색하지 않고 기억해 둔 결과를 돌려준다 → 쿼터 절약.
-# '못 찾음(None)'도 기억하므로 같은 곡을 계속 다시 검색하지 않는다. 서버 재시작 시 초기화.
+# '정말 영상이 없음(None)'은 기억해서 같은 곡을 계속 다시 검색하지 않는다. 서버 재시작 시 초기화.
+# 쿼터 초과 · 네트워크 오류는 예외로 올라가므로 lru_cache 에 남지 않는다 → 나중에 다시 찾는다.
 @lru_cache(maxsize=2048)
 def find_video(title: str, artists: str) -> YouTubeVideo | None:
     """곡 제목 + 아티스트로 YouTube 영상을 1개 찾는다 (음악 카테고리 우선).
 
     검색 상위 5개 중 앱 안에서 실제로 재생 가능한 첫 영상을 고른다 (검색 100 + 확인 1 쿼터).
+    영상이 없으면 None, API 호출이 실패하면 YouTubeAPIError(쿼터 초과는 YouTubeQuotaError).
     """
     if not YOUTUBE_API_KEY:
         return None
@@ -125,12 +174,7 @@ def find_video(title: str, artists: str) -> YouTubeVideo | None:
         "videoEmbeddable": "true",      # 임베드 가능한 영상 위주로 (그래도 _playable_ids 로 한 번 더 확인)
         "regionCode": YOUTUBE_REGION, "key": YOUTUBE_API_KEY,
     }
-    try:
-        r = requests.get(SEARCH_API, params=params, timeout=TIMEOUT)
-        r.raise_for_status()
-        items = r.json().get("items", [])
-    except (requests.RequestException, ValueError):
-        return None                     # 쿼터 초과(403) · 네트워크 오류 등 → 못 찾은 것으로
+    items = _get(SEARCH_API, params).get("items", [])   # 실패하면 예외 → 캐시되지 않음
     if not items:
         return None
     playable = _playable_ids([i["id"]["videoId"] for i in items])
@@ -151,8 +195,12 @@ def playback_links(title: str, artists: str, resolve: bool = False) -> dict:
 
     영상을 찾으면 영상 주소를, 못 찾았거나 resolve=False 면 검색 결과 주소를 넣는다.
     → 화면은 키 유무와 상관없이 항상 links["watch_url"] 을 쓰면 된다.
+    API 호출이 실패하면(쿼터 초과 등) 검색 결과 주소로 대신한다.
     """
-    video = find_video(title, artists) if resolve else None
+    try:
+        video = find_video(title, artists) if resolve else None
+    except YouTubeAPIError:
+        video = None
     return {
         "watch_url": video.watch_url if video else search_url(title, artists),
         "embed_url": video.embed_url if video else None,       # 영상이 없으면 앱 안 플레이어도 없음
@@ -166,7 +214,8 @@ def playback_links(title: str, artists: str, resolve: bool = False) -> dict:
 @dataclass(frozen=True)
 class YouTubePlaylist:
     video_ids: tuple[str, ...]        # 찾은 영상 ID 들 (곡 순서대로)
-    missing: tuple[str, ...]          # 영상을 못 찾은 곡 제목
+    missing: tuple[str, ...]          # 영상을 못 찾은 곡 제목 (영상이 없음 + 쿼터 초과로 못 찾음)
+    quota_exceeded: bool = False      # 찾는 도중 쿼터 초과가 있었는지 (화면 안내용)
 
     @property
     def watch_url(self) -> str:
@@ -184,13 +233,26 @@ class YouTubePlaylist:
 
 
 def resolve_playlist(tracks: list[tuple[str, str]], max_workers: int = 6) -> YouTubePlaylist | None:
-    """(제목, 아티스트) 목록 → YouTube 재생목록 (최대 50곡, 곡당 쿼터 100)."""
+    """(제목, 아티스트) 목록 → YouTube 재생목록 (최대 50곡, 곡당 쿼터 100).
+
+    키가 없으면 None. 그 밖에는 항상 YouTubePlaylist 를 돌려준다 (video_ids 가 비어 있을 수 있음).
+    """
     if not YOUTUBE_API_KEY:
         return None
     tracks = tracks[:50]   # watch_videos 주소에 넣을 수 있는 영상 수 제한에 맞춰 최대 50곡
+
+    def find(t: tuple[str, str]) -> tuple[YouTubeVideo | None, bool]:
+        """(영상 또는 None, 쿼터 초과였는지)."""
+        try:
+            return find_video(*t), False
+        except YouTubeQuotaError:
+            return None, True
+        except YouTubeAPIError:
+            return None, False
+
     # 6곡씩 동시에 검색. find_video 가 캐시돼 있어 이미 찾은 곡은 쿼터를 쓰지 않는다
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
-        videos = list(ex.map(lambda t: find_video(*t), tracks))
-    ids = tuple(v.video_id for v in videos if v)
-    missing = tuple(t[0] for t, v in zip(tracks, videos) if not v)
-    return YouTubePlaylist(ids, missing) if ids else None   # 하나도 못 찾으면 None → 화면에 경고
+        results = list(ex.map(find, tracks))
+    ids = tuple(v.video_id for v, _ in results if v)
+    missing = tuple(t[0] for t, (v, _) in zip(tracks, results) if not v)
+    return YouTubePlaylist(ids, missing, quota_exceeded=any(q for _, q in results))

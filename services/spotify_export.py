@@ -27,6 +27,20 @@ API_URL = "https://api.spotify.com/v1"
 # 사용자에게 요청하는 권한: 비공개 · 공개 플레이리스트 수정 (그 외 권한은 요청하지 않는다)
 SCOPES = "playlist-modify-private playlist-modify-public"
 TIMEOUT = 10
+# 429(요청 한도 초과) 재시도: 기다릴 시간이 MAX_WAIT 초 이하일 때만 기다렸다가 최대 MAX_RETRIES 번 다시 시도
+MAX_RETRIES = 3
+MAX_WAIT = 10
+# 개발 모드 할당량을 다 쓴 429 의 본문 reason 값 (일반 속도 한도 429 와 구분, 2026-07 Spotify 변경)
+QUOTA_REASON = "QUOTA_EXCEEDED"
+# 할당량 소진을 기억하는 시간(초). 응답에 Retry-After 가 있으면 그 값을, 없으면 이 값을 쓴다.
+QUOTA_BLOCK_DEFAULT = 60 * 60
+QUOTA_MESSAGE = ("Spotify API 사용량(할당량)을 모두 써서 지금은 플레이리스트를 만들 수 없어요. "
+                 "아래 '로그인 없이' 방법으로 곡 링크를 복사하거나, YouTube 탭에서 들어 주세요.")
+
+# 할당량이 소진된 동안의 종료 시각 (time.time() 기준). 0 이면 막히지 않음.
+# 할당량은 개발자 계정 단위라 한 사용자가 걸리면 모두 막힌다 → 세션이 아니라 프로세스 전체에서 공유한다.
+# (모듈 변수는 서버가 켜져 있는 동안 모든 세션이 같은 값을 본다. 서버를 재시작하면 0 으로 돌아간다)
+_quota_blocked_until = 0.0
 
 
 class SpotifyExportError(RuntimeError):
@@ -83,10 +97,73 @@ def ensure_fresh(token: dict) -> dict:
     return new
 
 
+def _retry_after_header(r: requests.Response) -> int | None:
+    """429 응답의 Retry-After(초). 없거나 숫자가 아니면 None."""
+    try:
+        return max(int(r.headers["Retry-After"]), 0)
+    except (KeyError, ValueError):
+        return None
+
+
+def _retry_after(r: requests.Response) -> int:
+    """속도 한도 재시도용 대기 시간(초). Retry-After 가 없거나 숫자가 아니면 1초로 본다."""
+    wait = _retry_after_header(r)
+    return 1 if wait is None else wait
+
+
+def quota_remaining() -> int:
+    """할당량 소진으로 막혀 있는 남은 시간(초). 막히지 않았으면 0. 화면이 버튼을 막을 때 쓴다."""
+    return max(int(_quota_blocked_until - time.time()), 0)
+
+
+def _block_for_quota(r: requests.Response) -> None:
+    """할당량 소진을 기억한다: Retry-After 가 있으면 그만큼, 없으면 QUOTA_BLOCK_DEFAULT(1시간) 동안."""
+    global _quota_blocked_until
+    wait = _retry_after_header(r) or QUOTA_BLOCK_DEFAULT   # 0 이나 없음 → 기본 1시간
+    _quota_blocked_until = time.time() + wait
+
+
+def _is_quota_exceeded(r: requests.Response) -> bool:
+    """429 가 '할당량 소진'인가. Spotify 는 본문에 reason: QUOTA_EXCEEDED 를 넣어 일반 속도 한도와 구분한다.
+
+    reason 은 본문 맨 위({"reason": …}) 또는 error 안({"error": {"reason": …}})에 올 수 있어 둘 다 본다.
+    """
+    try:
+        body = r.json()
+    except ValueError:            # 본문이 JSON 이 아니면 일반 429 로 본다
+        return False
+    if not isinstance(body, dict):
+        return False
+    err = body.get("error")
+    err_reason = err.get("reason") if isinstance(err, dict) else None
+    return QUOTA_REASON in (body.get("reason"), err_reason)
+
+
 def _call(method: str, path: str, token: dict, **kw) -> requests.Response:
-    """사용자 토큰을 붙여 Web API 를 부르는 공통 함수 (예: _call("POST", "/me/playlists", token, json=…))."""
-    return requests.request(method, f"{API_URL}{path}", timeout=TIMEOUT,
-                            headers={"Authorization": f"Bearer {token['access_token']}"}, **kw)
+    """사용자 토큰을 붙여 Web API 를 부르는 공통 함수 (예: _call("POST", "/me/playlists", token, json=…)).
+
+    429 는 두 가지로 나눠 처리한다.
+    - 할당량 소진(QUOTA_EXCEEDED): 기다려도 금방 풀리지 않으므로 재시도하지 않고 바로 오류로 알린다.
+      그리고 일정 시간(_block_for_quota) 동안 기억해, 그동안은 요청을 보내지 않고 바로 오류로 알린다.
+    - 요청 속도 한도(최근 30초 기준): Retry-After 만큼 기다렸다가 다시 시도한다 (최대 MAX_RETRIES 번).
+      기다려야 하는 시간이 MAX_WAIT 초보다 길면 화면을 오래 멈추지 않도록 바로 오류로 알린다.
+    """
+    if quota_remaining():
+        raise SpotifyExportError(QUOTA_MESSAGE)
+    for attempt in range(MAX_RETRIES + 1):
+        r = requests.request(method, f"{API_URL}{path}", timeout=TIMEOUT,
+                             headers={"Authorization": f"Bearer {token['access_token']}"}, **kw)
+        if r.status_code != 429:
+            return r
+        if _is_quota_exceeded(r):
+            _block_for_quota(r)
+            raise SpotifyExportError(QUOTA_MESSAGE)
+        wait = _retry_after(r)
+        if wait > MAX_WAIT or attempt == MAX_RETRIES:
+            raise SpotifyExportError(
+                f"Spotify 요청 한도를 넘었어요. 약 {max(wait, 1)}초 뒤에 다시 시도해 주세요.")
+        time.sleep(wait)
+    return r   # 도달하지 않음 (반복문 안에서 return 또는 raise)
 
 
 def _raise(r: requests.Response, what: str):

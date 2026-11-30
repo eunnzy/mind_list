@@ -30,10 +30,21 @@ from __future__ import annotations
 import secrets   # 추측할 수 없는 무작위 문자열(state) 생성용
 import time
 
+import logging
+
 import pandas as pd
 import streamlit as st
 
 from services import spotify, spotify_export, youtube
+
+# 내보내기 오류는 화면에 한 번만 보이고 사라지므로, streamlit 을 실행한 터미널에도 남긴다
+log = logging.getLogger(__name__)
+if not log.handlers:   # Streamlit 은 자기 로거만 설정하므로, 이 로거에도 시각·수준이 찍히는 출력을 붙인다
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s", "%H:%M:%S"))
+    log.addHandler(_h)
+    log.setLevel(logging.INFO)
+    log.propagate = False   # 다른 곳에서 루트 로거를 설정해도 두 번 찍히지 않게
 
 # 로그인하러 갈 때 맡겨 둘 세션 상태 키들 (돌아오면 이 값들로 화면을 복원한다)
 SNAPSHOT_KEYS = ["messages", "response_id", "playlist", "profile", "liked", "disliked", "length"]
@@ -80,6 +91,7 @@ def _create_spotify(name: str, tracks: pd.DataFrame) -> None:
         res = spotify_export.create_playlist(S.spotify_token, name, list(tracks["track_id"]), desc)
         S.spotify_export = {**res, "sig": _signature(tracks)}   # {"id", "url", "sig"}
     except spotify_export.SpotifyExportError as e:
+        log.warning("Spotify 플레이리스트 만들기 실패 (%d곡): %s", len(tracks), e)
         # 오류는 바로 그리지 않고 저장해 두었다가 render_playback 에서 빨간 상자로 보여 준다
         S.export_error = str(e)
 
@@ -103,15 +115,18 @@ def handle_oauth_callback() -> None:
             S[k] = v
         S.oauth_state = None
     if error:                 # 사용자가 Spotify 동의 화면에서 '취소'한 경우 등
+        log.info("Spotify 로그인 취소: %s", error)
         S.export_error = f"Spotify 로그인이 취소됐어요 ({error})."
         return
     if not pending:           # 15분이 지났거나 서버가 재시작돼 보관 내용이 없는 경우
+        log.warning("Spotify 로그인 후 맡겨 둔 상태를 찾지 못함 (15분 초과 또는 서버 재시작)")
         S.export_error = "로그인 정보가 만료됐어요. 내보내기를 다시 눌러 주세요."
         return
     try:
         # code(일회용 인증 코드) → access_token(실제 API 호출용 열쇠)으로 교환
         S.spotify_token = spotify_export.exchange_code(code)
     except spotify_export.SpotifyExportError as e:
+        log.warning("Spotify 로그인 토큰 교환 실패: %s", e)
         S.export_error = str(e)
         return
     if S.get("playlist") is not None:
@@ -146,6 +161,10 @@ def _spotify_create(name: str, tracks: pd.DataFrame) -> None:
     if not spotify_export.is_configured():
         # ② .env 에 Spotify 키가 없음 → 안내만
         st.caption("`.env` 에 SPOTIFY_CLIENT_ID / SECRET 을 넣으면 내 계정에 바로 만들 수 있어요.")
+    elif left := spotify_export.quota_remaining():
+        # ⑤ 할당량 소진으로 막힌 동안 → 눌러도 실패하므로 버튼을 막고 대체 방법을 안내 (모든 사용자 공통)
+        st.warning(f"{spotify_export.QUOTA_MESSAGE}  \n(약 {max(left // 60, 1)}분 뒤에 다시 만들 수 있어요)")
+        st.button("Spotify 플레이리스트 만들기", width="stretch", disabled=True, key="spotify_create_blocked")
     elif S.get("spotify_token"):
         # ③ 이 탭에서 이미 로그인함 → 버튼 한 번으로 바로 생성
         if st.button("Spotify 플레이리스트 만들기", width="stretch", type="primary"):
@@ -161,7 +180,9 @@ def _spotify_create(name: str, tracks: pd.DataFrame) -> None:
 
 def _copy_links_expander(tracks: pd.DataFrame) -> None:
     """Spotify API 연동 없이, 곡 링크를 데스크톱 앱 플레이리스트에 붙여넣는 방법 (접는 영역)."""
-    with st.expander("📋 로그인 없이: 곡 링크 복사 → Spotify 데스크톱 앱에 붙여넣기"):
+    # 할당량 소진으로 플레이리스트를 만들 수 없는 동안에는 이 대체 방법을 펼쳐서 보여 준다
+    with st.expander("📋 로그인 없이: 곡 링크 복사 → Spotify 데스크톱 앱에 붙여넣기",
+                     expanded=spotify_export.quota_remaining() > 0):
         st.caption(
             "⚠️ 웹 플레이어(open.spotify.com)에서는 안 되고, **데스크톱 앱**에서만 돼요.  \n"
             "1. 아래 상자 오른쪽 위 📋 아이콘으로 전체 복사  \n"
@@ -202,6 +223,9 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
         pl: youtube.YouTubePlaylist = done["playlist"]
         st.iframe(pl.embed_url, height=320)
         st.link_button("🔴 YouTube 에서 전체 재생", pl.watch_url, width="stretch")
+        if pl.quota_exceeded:
+            # 일부 곡을 찾는 도중 쿼터가 바닥남 → 못 찾은 곡은 검색 결과(🔎)로 열린다
+            st.warning(youtube.QUOTA_MESSAGE)
         if pl.missing:
             st.caption("영상을 못 찾은 곡: " + ", ".join(pl.missing))
         _youtube_track_list(tracks, resolve=True)
@@ -212,19 +236,27 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
         # 곡마다 YouTube 검색 → 하루 한도가 있으므로 버튼을 눌렀을 때만 실행
         with st.spinner("YouTube 에서 곡을 찾는 중..."):
             pl = youtube.resolve_playlist(list(zip(tracks["track_name"], tracks["artists"])))
-        if pl:
+        if pl and pl.video_ids:
             S.youtube_export = {"playlist": pl, "sig": _signature(tracks)}
             st.rerun()   # 위의 '결과 보여 주기' 분기로 다시 그리기
-        st.warning("YouTube 영상을 찾지 못했어요. API 키와 쿼터를 확인해 주세요.")
+        # 한 곡도 못 찾음 → 빈 재생목록은 저장하지 않는다 (embed_url 이 첫 영상을 쓰므로 오류가 난다)
+        if pl and pl.quota_exceeded:
+            log.warning("YouTube 쿼터 초과로 재생목록을 만들지 못함 (%d곡)", len(tracks))
+            st.warning(youtube.QUOTA_MESSAGE)
+        else:
+            st.warning("YouTube 영상을 찾지 못했어요. API 키를 확인해 주세요.")
+        _youtube_track_list(tracks, resolve=False)   # 쿼터를 더 쓰지 않고 곡별 검색 결과 링크만
 
 
 def render_playback(tracks: pd.DataFrame, default_name: str) -> None:
     """▶ 전체 재생 영역 (app.py 오른쪽 플레이리스트 영역에서 호출). Spotify / YouTube 탭으로 나뉜다."""
     S = st.session_state
     st.markdown("##### ▶ 전체 재생")
+    # 할당량 소진 오류는 Spotify 탭의 안내 상자(⑤)가 같은 내용을 보여 주므로 빨간 상자는 생략한다
     if S.get("export_error"):
-        st.error(S.export_error)
-        S.export_error = None   # 한 번 보여 주고 지운다 (계속 남아 있지 않게)
+        if not (S.export_error == spotify_export.QUOTA_MESSAGE and spotify_export.quota_remaining()):
+            st.error(S.export_error)
+        S.export_error = None   # 한 번 보여 주고(또는 생략하고) 지운다 (계속 남아 있지 않게)
     # st.tabs: 탭 이름 목록을 주면 탭마다 그릴 영역(with 블록)을 돌려준다
     tab_spotify, tab_youtube = st.tabs(["🟢 Spotify", "🔴 YouTube"])
     with tab_spotify:

@@ -264,6 +264,9 @@ def _render_player(row: pd.Series, meta: dict) -> None:
     if links["resolved"]:
         st.video(links["watch_url"])
         st.caption(f"YouTube: {links['video'].title} · {links['video'].channel}")
+    elif youtube.quota_blocked():
+        # 쿼터 초과로 영상을 못 찾음 → 플레이어가 조용히 사라지면 버그처럼 보이므로 이유를 알린다
+        st.caption("YouTube 하루 사용량을 다 써서 영상 대신 검색 결과로 열려요. (매일 오후 4~5시 초기화)")
     c1, c2 = st.columns(2)
     c1.link_button("▶ YouTube", links["watch_url"], width="stretch")
     c2.link_button("🎵 YouTube Music", links["music_url"], width="stretch")
