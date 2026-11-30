@@ -37,7 +37,7 @@ python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt        # 버전 고정됨 (Python 3.12 기준)
 python -m machine_learning.train       # 모델 생성 (약 10초) → models/, datasets/processed/catalog.csv
-pytest -q                              # 26개 통과하면 OK
+pytest -q                              # 27개 통과하면 OK
 ```
 
 - **`models/`와 `catalog.csv`는 git에 안 올라감** → 받은 뒤 `train` 명령을 꼭 한 번 실행. 시드와 군집 번호를 고정해 둬서 누가 돌려도 같은 결과가 나옴
@@ -66,9 +66,9 @@ k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
 | k 탐색 (4~10) | ✅ 완료 → **k=6** | `machine_learning/k_search.py` |
 | K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
 | 상황 대표점 3개 (추천 적중률 개선) | ✅ 완료 (5-7) | `machine_learning/train.py` |
-| 테스트 | ✅ 26개 (정제 15, 피처 6, 모델 5) | `tests/` |
+| 테스트 | ✅ 27개 (정제 15, 피처 6, 모델 5, K-pop 추가 1) | `tests/` |
 | 모델 평가 수치 | ✅ `train` 실행 시 자동 저장 (실루엣·DB·ARI·외부 검증·상황 적중률) | `models/model_report.json` |
-| ReccoBeats (최신곡, 선택) | ⬜ 계획만 있음 (10장) | — |
+| ReccoBeats 최신 K-pop 추가 | ✅ **3,908곡** 추가 (2022-11 이후 1,746곡) → catalog 82,579곡 | `machine_learning/reccobeats.py`, `add_kpop.py`, `datasets/processed/extra_kpop.csv` |
 
 ---
 
@@ -338,7 +338,11 @@ cat.iloc[rows]
 | `machine_learning/features.py` | `FEATURES`, `to_feature_frame()`, scaler, 단계→값 | ✅ |
 | `machine_learning/k_search.py` | k 4~10 비교 실험 | ✅ |
 | `machine_learning/train.py` | 모델·catalog 생성 | ✅ |
-| `tests/test_data.py`, `test_features.py`, `test_train.py` | 테스트 26개 | ✅ |
+| `machine_learning/reccobeats.py` | ReccoBeats 호출 (캐시·재시도·429 대기) | ✅ |
+| `machine_learning/add_kpop.py` | K-pop 아티스트 71명 수집·정제 → `extra_kpop.csv` | ✅ |
+| `datasets/processed/extra_kpop.csv` | 추가곡 (API 다시 안 불러도 되게 저장소에 포함) | ✅ |
+| `datasets/cache/reccobeats/` | API 응답 캐시 | ❌ |
+| `tests/` | 테스트 27개 | ✅ |
 | `datasets/processed/clean.csv`, `clean_steps.json` | 정제 결과, 단계별 곡 수 | ✅ |
 | `datasets/raw/dataset.csv` | Kaggle 원본 | ❌ |
 | `datasets/processed/catalog.csv` | clean + 군집 | ❌ (train으로 생성) |
@@ -356,7 +360,8 @@ cat.iloc[rows]
 - 실루엣 0.21 → 음악 특성은 연속적이라 군집 경계가 뚜렷하지 않음
 - chill은 한 군집으로 44%만 모이고, 대표점으로 찾아도 적중률 4% (오디오 특성만으로는 일반 팝과 구별이 어려움)
 - 비슷한 곡 검색에 언어가 섞임 (추천 엔진에서 필터)
-- 데이터가 2022년 10월까지, 한국 곡이 거의 없음 → ReccoBeats로 보완 계획
+- 데이터셋은 2022년 10월까지 → K-pop 3,908곡을 ReccoBeats로 보완. 추가곡 값은 스포티파이 원본과 완전한 검증 불가 (10장 ②)
+- 추가곡은 K-pop만 → 최신 해외 곡은 여전히 2022년까지
 - Python 3.12가 아니면 고정한 버전이 설치 안 될 수 있음
 
 ---
@@ -376,19 +381,31 @@ cat.iloc[rows]
 - 그래프는 화면 파트 소관이 아니라 우리 확인용이라 저장소에 안 올림 (보고서·발표용 그림은 이 json으로 그리면 됨)
 - 추가하면 좋은 것: 정제 전후 분포·상관 비교, 장르별 보존율 (조현 님 노션에 있음)
 
-### ② (선택) ReccoBeats로 최신 K-pop 추가
-- **왜**: 데이터셋은 2022년에서 멈춰 있음. 스포티파이는 2024년 11월부터 오디오 특성 API를 막음. ReccoBeats는 같은 방식의 특성값을 무료로 제공 (API 키 불필요). 우리 피처 8개가 전부 있음
-- 엔드포인트(문서 기준, 실제 호출로 확인 필요): `GET /v1/track?ids=...`(트랙 조회), `GET /v1/track/{id}/audio-features`(특성값)
-- 단계
-  1. **호출 확인**: Spotify ID로 바로 되는지, 응답 필드·단위, 429가 얼마나 빨리 걸리는지. 안 되면 여기서 접음
-  2. **호출 모듈**: ID 묶음 조회, 결과를 `datasets/cache/`에 곡마다 저장(git 제외), 요청 사이 0.5~1초 대기, 429면 `Retry-After`만큼 기다렸다 재시도
-  3. **값 검증**: 카탈로그에 이미 있는 곡 100개를 조회해 원본과 비교
-     - 상관 ≥ 0.95이고 평균 차이 < 0.1σ → 그대로
-     - 상관 ≥ 0.8 → 선형 보정 `원본 ≈ a·RB + b` (70곡으로 구하고 30곡으로 검증)
-     - 상관 < 0.8 → 그 피처는 안 씀. tempo는 절반·두 배 오측정 따로 확인
-  4. **통과 시**: 최신 K-pop 300~500곡 → 보정 → `scale()` → `kmeans.predict()` → catalog에 `source="reccobeats"`로 추가. **scaler·K-means는 재학습하지 않고 NN 인덱스만 다시 만듦**
-  5. **실패 시**: 화면에 "2022년까지 발매된 곡 기준" 표시, 발표에서 한계로 소개
-- 음원 분석 API는 사용자가 직접 올린 파일만 (유튜브 등에서 받은 음원 금지, 저작권)
+### ② ReccoBeats로 최신 K-pop 추가 — ✅ 완료 (11/30)
+**API 확인 결과** (무료·키 불필요, 개인·상업 이용 허용, 저장 금지 조항 없음, 한도 수치 비공개)
+- `GET /v1/audio-features?ids=<스포티파이 ID 쉼표>` → 스포티파이 ID 그대로 특성값 (20개씩 묶음)
+- `/v1/artist/search`(3자 이상) → `/v1/artist/{id}/album`(releaseDate) → `/v1/album/{id}/track`
+- 1초 미만 간격으로 수천 번 호출했는데 429 없음. 그래도 0.7초 대기·캐시 유지
+
+**값 검증**
+| 발매 시기 | 결과 |
+|---|---|
+| ~2022-10 (데이터셋 곡) | 100곡 비교 → 8개 피처 상관 1.000, 99% 일치 → 스포티파이 원본. **보정 불필요** |
+| 2022-11~2023 | 공개 데이터(Most Streamed Spotify Songs 2023) 162곡과 비교 → 56% 일치. 나머지는 비교 데이터에 곡 ID가 없어 같은 이름의 다른 버전인지 확인 불가 |
+| 2024-11 이후 | 스포티파이가 신규 앱에 오디오 특성 API 제공을 중단 → 원본을 확보할 수 없어 검증 불가 (ReccoBeats 자체 분석값) |
+
+**수집** (`python -m machine_learning.add_kpop`, 처음 약 1시간, 이후 캐시로 수십 초)
+- 아티스트 71명 (아이돌 2~5세대, 솔로, 발라드·밴드, 힙합·R&B), 아티스트당 최신 앨범 40개, 컴필레이션 제외
+- 동명이인은 앨범이 가장 많은 쪽, 'IU'·'V'처럼 3자 미만 이름은 대표곡으로 검색
+- 정제: 6,812 → 리믹스·인스트·다른 버전 제외 4,988 → 기존 데이터셋 곡 제외 4,773 → 중복 제거 3,971 → 길이·tempo·speechiness 기준(기존 정제와 동일) **3,908곡**, loudness -35 clip
+- `genres=["k-pop"]`, `source="reccobeats"`, `release_date` 추가, explicit은 API에 없어 False
+
+**모델과 합치기** (`train.py`)
+- scaler·K-means는 데이터셋 곡으로만 학습 (그대로). 추가곡은 저장된 모델로 군집만 판정하고 catalog·NN 인덱스에 넣음 → 모델 지표는 안 바뀜
+- 타당성 확인: 추가곡 군집 분포(밝고 신나는 댄스 52%, 강렬 21%, 잔잔 16%, 리듬·랩 8%)가 데이터셋 k-pop 장르 분포(52/14/24/9%)와 비슷
+- 화면 배지: `source=="reccobeats"` → "🆕 ReccoBeats 분석"
+
+**남은 것**: 예시 곡 실시간 조회용 `lookup_track(제목, 아티스트)` (추천 엔진에서 사용), 배지·"최신곡 포함" 토글(UI)
 
 ### ③ 지도학습 모델을 요구받으면
 - 상황 분류: LightGBM, 정답 = 상황 장르(장르 2개 이상 겹치는 곡 제외), **아티스트 기준 분할**로 평가. 사전 실험 macro-F1 0.891
@@ -411,3 +428,4 @@ cat.iloc[rows]
 | 11/28 | 현명준 | clean.csv 형식으로 변경, 팀 저장소 구조로 이동, PR #1 |
 | 11/28 | 현명준 | features.py, k 탐색(k=7 → k=6 변경), train.py(K-means·NN·상황 프로필·catalog), 테스트 8개, HANDOFF 단일 문서화 |
 | 11/29 | 현명준 | requirements 버전 고정·파일명 수정, instrumentalness 단계값 수정, 상황 대표점 3개(적중률 개선), scaler 캐시, 테스트 3개 |
+| 11/30 | 현명준 | ReccoBeats API 검증(원본 일치·2023년 56%), K-pop 3,908곡 추가(reccobeats.py·add_kpop.py), train에 추가곡 합치기, 테스트 1개 |

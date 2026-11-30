@@ -149,7 +149,7 @@ def write_tracks(df: pd.DataFrame, path: Path | str) -> None:
 
 def read_tracks(path: Path | str) -> pd.DataFrame:
     """write_tracks로 저장한 CSV를 읽어 genres를 리스트로, explicit을 bool로 되돌린다."""
-    df = pd.read_csv(path, encoding=CSV_ENCODING, dtype={"track_id": str, "track_name": str, "artists": str, "album_name": str})
+    df = pd.read_csv(path, encoding=CSV_ENCODING, dtype={"track_id": str, "track_name": str, "artists": str, "album_name": str, "release_date": str})
     df["genres"] = df["genres"].str.split(GENRE_SEP)
     df["explicit"] = df["explicit"].astype(bool)
     return df

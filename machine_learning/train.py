@@ -10,7 +10,9 @@
 - models/cluster_names.json    군집 번호·이름·설명·평균 특성
 - models/situation_profiles.json  상황 장르별 특성 중앙값
 - models/model_report.json     최종 모델 평가 (리포트 페이지용)
-- datasets/processed/catalog.csv   clean + cluster_id, cluster_name, source
+- datasets/processed/catalog.csv   clean + 추가곡(extra_kpop.csv) + cluster_id, cluster_name, source, release_date
+
+추가곡(ReccoBeats)은 scaler·K-means 학습에 쓰지 않음. 저장된 모델로 군집만 판정하고 NN 인덱스에만 넣는다.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score, davies_bouldin_score, silhouette_score
 from sklearn.neighbors import NearestNeighbors
 
+from machine_learning.add_kpop import load_extra
 from machine_learning.data import CATALOG_PATH, load_clean, write_tracks
 from machine_learning.features import (
     FEATURES, MODELS_DIR, build_feature_levels, fit_scaler, save_feature_levels, to_feature_frame,
@@ -211,8 +214,6 @@ def main() -> None:
     joblib.dump(km, KMEANS_PATH)
     labels = km.labels_
 
-    nn = NearestNeighbors(metric="euclidean").fit(X)   # 8차원 전체에서 검색 (군집 내부로 제한 X)
-    joblib.dump(nn, NN_PATH)
 
     means = F.groupby(labels).mean()
     sizes = pd.Series(labels).value_counts()
@@ -233,8 +234,20 @@ def main() -> None:
         cluster_id=labels,
         cluster_name=[CLUSTER_NAMES[l] for l in labels],
         source="dataset",
+        release_date=None,
     )
+    X_all = X
+    extra = load_extra()
+    if extra is not None and len(extra):
+        X_extra = scaler.transform(to_feature_frame(extra))   # transform만 (재학습 X)
+        extra_labels = km.predict(X_extra)
+        extra = extra.assign(cluster_id=extra_labels, cluster_name=[CLUSTER_NAMES[l] for l in extra_labels])
+        catalog = pd.concat([catalog, extra[catalog.columns]], ignore_index=True)
+        X_all = np.vstack([X, X_extra])
     write_tracks(catalog, CATALOG_PATH)
+
+    nn = NearestNeighbors(metric="euclidean").fit(X_all)   # 8차원 전체에서 검색 (군집 내부로 제한 X)
+    joblib.dump(nn, NN_PATH)
 
     print(f"k={K}  실루엣 {report['silhouette']}  DB {report['davies_bouldin']}  ARI {report['stability_ari']}")
     for n in names:
@@ -245,7 +258,8 @@ def main() -> None:
         r = report["situation_retrieval"]["by_situation"][s]
         print(f"  {s:<5} {p['n']:>5}곡 → {p['top_cluster']} {p['top_cluster_share']:.0%}   "
               f"상위50 적중 {r['single']:.0%} → 대표점3개 {r['prototypes']:.0%} (무작위 {r['random']:.1%})")
-    print(f"저장: models/ 7개 파일, {CATALOG_PATH.name}")
+    n_extra = int((catalog["source"] != "dataset").sum())
+    print(f"저장: models/ 7개 파일, {CATALOG_PATH.name} ({len(catalog):,}곡 = 데이터셋 {len(df):,} + 추가 {n_extra:,})")
 
 
 if __name__ == "__main__":
