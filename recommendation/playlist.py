@@ -1,7 +1,12 @@
-"""다양성 조절과 기분 흐름 배치."""
+"""다양성 조절, 기분 흐름 배치, 플레이리스트 추천."""
+import json
 import re
 
 import pandas as pd
+
+from recommendation.filtering import filter_candidates
+from recommendation.profile import build_target_profile
+from recommendation.scoring import score_candidates
 
 FLOWS = ("keep", "up", "down", "arc")
 
@@ -101,15 +106,73 @@ def arrange_flow(
     return asc.iloc[order]
 
 
+TRACK_COLUMNS = [
+    "track_id", "track_name", "artists", "album_name", "genres",
+    "popularity", "explicit", "cluster_name",
+    "danceability", "energy", "valence", "acousticness",
+    "instrumentalness", "speechiness", "tempo", "loudness",
+    "similarity", "condition_rate", "score",
+]
+
+
+def recommend_playlist(
+    levels: dict,
+    n: int = 10,
+    *,
+    flow: str = "keep",
+    by: str = "energy",
+    min_popularity: int = 0,
+    allow_explicit: bool = True,
+    max_per_artist: int = 2,
+    popularity_weight: float = 0.2,
+) -> dict:
+    """
+    levels: 목표 단계. 예: {"energy": "low", "valence": "low", "tempo": "slow"}
+    n: 곡 수
+    flow: 기분 흐름 (keep / up / down / arc), by: 흐름 기준 피처
+    나머지: 필터링·다양성·점수 옵션
+
+    반환 (JSON으로 바꿀 수 있는 dict):
+      levels  입력한 단계
+      target  피처 8개의 목표 수치
+      count   곡 수
+      tracks  곡 목록 (재생 순서대로)
+    """
+    if flow not in FLOWS:
+        raise ValueError(f"flow는 {FLOWS} 중 하나여야 합니다")
+
+    profile = build_target_profile(levels)
+    candidates = filter_candidates(
+        profile["ranges"],
+        min_popularity=min_popularity,
+        allow_explicit=allow_explicit,
+        min_candidates=max(100, n * 10),
+    )
+    ranked = score_candidates(
+        candidates, profile, popularity_weight=popularity_weight
+    )
+    picked = diversify(ranked, n=n, max_per_artist=max_per_artist)
+    final = arrange_flow(picked, flow, by=by)
+
+    columns = [c for c in TRACK_COLUMNS if c in final.columns]
+    # to_json을 거치면 numpy 숫자가 일반 숫자로 바뀌어 JSON 직렬화가 된다
+    tracks = json.loads(final[columns].to_json(orient="records", force_ascii=False))
+
+    return {
+        "levels": levels,
+        "target": {k: float(v) for k, v in profile["target"].items()},
+        "count": len(tracks),
+        "tracks": tracks,
+    }
+
+
 if __name__ == "__main__":
-    from recommendation.filtering import filter_candidates
-    from recommendation.profile import build_target_profile
-    from recommendation.scoring import score_candidates
-
-    profile = build_target_profile({"energy": "low", "valence": "low", "tempo": "slow"})
-    candidates = filter_candidates(profile["ranges"])
-    ranked = score_candidates(candidates, profile)
-
-    picked = diversify(ranked, n=10)
-    final = arrange_flow(picked, flow="up", by="energy")
-    print(final[["track_name", "artists", "energy", "score"]])
+    result = recommend_playlist(
+        {"energy": "low", "valence": "low", "tempo": "slow"}, n=10, flow="up"
+    )
+    print(f"{result['count']}곡")
+    for i, t in enumerate(result["tracks"], 1):
+        print(
+            f"{i:2d}. {t['track_name']} - {t['artists']}  "
+            f"(energy {t['energy']:.2f}, score {t['score']:.3f})"
+        )
