@@ -2,24 +2,30 @@
     AI Agent의 전체 실행 흐름을 관리한다.
 
     - 사용자 의도 분석
+    - 이전 대화 및 추천 프로필 활용
     - 추천 목표 프로필 생성
     - Custom Tool 및 Function Calling
     - 검색 기능 연동
+    - 개인화된 추천 이유 생성
     - 최종 응답 생성
     - 프론트엔드에 실행 결과 전달
 """
 
 from dataclasses import dataclass
+
 from agent.config import client, OPENAI_MODEL
 from agent.intent_analyzer import analyze_intent
 from agent.profile_builder import RecommendationProfile, build_profile
 from agent.tools import RECOMMENDATION_TOOLS, process_tool_calls
 from agent.search import search_music
 from agent.prompts import FINAL_RESPONSE_PROMPT
+from agent.reason_generator import generate_reasons
+
 
 @dataclass
 class AgentTurn:
     """사용자에게 전달할 응답 및 추천 결과"""
+
     text: str
     response_id: str | None
     artifacts: dict
@@ -29,6 +35,7 @@ class AgentTurn:
 @dataclass
 class AgentContext:
     """현재 추천 프로필 및 사용자 선호 상태"""
+
     profile: RecommendationProfile | None
     liked: set[str]
     disliked: set[str]
@@ -42,9 +49,10 @@ def run_agent(
     liked: set[str] | None = None,
     disliked: set[str] | None = None
 ) -> tuple[AgentTurn, AgentContext]:
-    """ AI Agent 실행 """
+    """AI Agent 실행"""
 
     text = text.strip()
+
     if not text:
         raise ValueError("사용자 입력이 없습니다.")
 
@@ -54,41 +62,63 @@ def run_agent(
 
     # 응답 및 실행 결과 초기화
     result_text = ""
-    result_response_id = None
+    result_response_id = response_id
     artifacts = {}
     tool_calls = []
     tool_name = None
 
+    # 이전 대화 및 추천 프로필 기반 사용자 의도 분석
+    analysis = analyze_intent(
+        user_input=text,
+        previous_response_id=response_id,
+        previous_profile=profile
+    )
 
-    # 사용자 의도 분석 : analyze_intent() 호출
-    analysis = analyze_intent(text)
+    # 의도 유형에 따른 기능 분기
+    if analysis.intent in (
+        "recommend_playlist",
+        "find_similar_tracks"
+    ):
 
+        # 추천 목표 프로필 생성
+        profile = build_profile(
+            analysis=analysis,
+            default_length=length
+        )
 
-    # 의도 유형에 따른 기능 분기: 추천, 유사곡, 곡 분석, 정보 검색 등
-    if analysis.intent in ('recommend_playlist', 'find_similar_tracks'):  # 플레이리스트 추천 / 유사곡 추천
-        profile = build_profile(analysis=analysis, default_length=length)  
         tool_name = analysis.intent
 
-    elif analysis.intent == 'analyze_track':   # 개별 곡 분석
+    elif analysis.intent == "analyze_track":
+
+        # 개별 곡 분석
         tool_name = analysis.intent
 
-    elif analysis.intent == 'search_info':   # 검색(웹서치/파일서치)
-        
-        search_result = search_music(text)   # Web Search 실행
+    elif analysis.intent == "search_info":
+
+        # 이전 대화를 활용한 Web Search 실행
+        search_result = search_music(
+            query=text,
+            previous_response_id=response_id
+        )
 
         result_text = search_result["text"]
         result_response_id = search_result["response_id"]
+
         artifacts["sources"] = search_result["sources"]
         tool_calls.append("web_search")
 
-    else:   # 정의되지 않은 의도 유형일 때 
-        result_text = "원하는 음악 찾지 못했습니다. 조금 더 구체적으로 알려주세요."
-   
+    else:
+
+        # 정의되지 않은 의도 유형
+        result_text = (
+            "원하는 음악 찾지 못했습니다. "
+            "조금 더 구체적으로 알려주세요."
+        )
+
     # Custom Tool 및 Function Calling
     if tool_name is not None:
 
-        # execution_profile : Tool 실행용 프로필 설정
-        # profile: 사용자 상태로 저장하고 유지할 추천 프로필
+        # Tool 실행용 프로필 설정
         execution_profile = profile
 
         if execution_profile is None:
@@ -97,15 +127,17 @@ def run_agent(
                 default_length=length
             )
 
-        # OpenAI에 Function Calling 요청
+        # 이전 대화를 연결하여 Function Calling 요청
         response = client.responses.create(
             model=OPENAI_MODEL,
+            previous_response_id=response_id,
             input=text,
             tools=RECOMMENDATION_TOOLS,
             tool_choice={
                 "type": "function",
                 "name": tool_name
-            }
+            },
+            parallel_tool_calls=False
         )
 
         # Custom Tool 실행
@@ -117,18 +149,50 @@ def run_agent(
         if not tool_outputs:
             raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
 
-        # 최종 응답 및 추천 이유 생성
-        final_response = client.responses.create(
+        # 추천 결과 기반 개인화 추천 이유 생성
+        if tool_name in (
+            "recommend_playlist",
+            "find_similar_tracks"
+        ):
+
+            # 추천 결과 구분
+            artifact_key = (
+                "playlist"
+                if tool_name == "recommend_playlist"
+                else "similar_tracks"
+            )
+
+            recommendation_result = artifacts[artifact_key]
+
+            # 실제 추천 결과 기반 추천 이유 생성
+            reasons = generate_reasons(
+                profile=execution_profile,
+                recommendation_result=recommendation_result,
+                previous_response_id=response.id,
+                tool_outputs=tool_outputs
+            )
+
+            # 전체 추천 이유 및 응답 ID
+            result_text = reasons["summary"]
+            result_response_id = reasons["response_id"]
+
+            # 곡별 추천 이유 저장
+            artifacts["track_reasons"] = reasons["track_reasons"]
+
+        else:
+
+            # 개별 곡 분석 결과 설명
+            final_response = client.responses.create(
                 model=OPENAI_MODEL,
                 previous_response_id=response.id,
                 instructions=FINAL_RESPONSE_PROMPT,
                 input=tool_outputs
             )
 
-        result_text = final_response.output_text
-        result_response_id = final_response.id
+            result_text = final_response.output_text
+            result_response_id = final_response.id
 
-    # 응답 데이터 생성 
+    # 응답 데이터 생성
     turn = AgentTurn(
         text=result_text,
         response_id=result_response_id,

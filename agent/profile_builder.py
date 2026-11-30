@@ -67,4 +67,5 @@ def build_profile(
         excluded_genres=analysis.excluded_genres.copy(),
         preferred_artists=analysis.preferred_artists.copy(),
         allow_explicit=not analysis.exclude_explicit,
+        flow=analysis.flow,
     )

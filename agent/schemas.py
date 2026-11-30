@@ -32,6 +32,13 @@ ReferenceSituation = Literal[
     "chill"             # 휴식, 여유
 ]
 
+# 플레이리스트 재생 흐름
+PlaylistFlow = Literal[
+    "keep",     # 기존 추천 순서 유지
+    "up",       # 점점 에너지 증가
+    "down",     # 점점 에너지 감소
+    "arc"       # 중간에 에너지가 높아지는 흐름
+]
 
 # 오디오 피처별 목표 수준을 정의하는 데이터 모델 
 class AudioFeatures(BaseModel):
@@ -63,3 +70,6 @@ class IntentAnalysis(BaseModel):
     preferred_artists: list[str]
     track_count: int | None
     exclude_explicit: bool | None
+
+    # 플레이리스트 재생 흐름
+    flow: PlaylistFlow

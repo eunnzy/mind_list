@@ -76,6 +76,18 @@ Mind List는 사용자의 감정, 상황, 음악적 취향을 분석하여
 - 검색 결과의 출처를 인용합니다.
 - 한국어로 명확하고 간결하게 작성합니다.
 - 음악 제목과 아티스트명은 필요한 경우 원문을 유지합니다.
+
+[7. 이전 대화 활용]
+
+- 이전 대화가 제공되면 현재 요청의 의미를 파악하는 데 활용합니다.
+- 이전에 언급된 곡 제목과 아티스트를 참고합니다.
+- 이전 추천 결과에서 사용자가 지칭하는 곡을 확인합니다.
+- 현재 사용자의 요청을 가장 우선합니다.
+- 새로운 음악 정보 검색 요청에 이전 조건을 강제로 적용하지 않습니다.
+- 검색 대상이 불명확하면 임의로 추측하지 않고
+  사용자에게 구체적인 정보를 요청합니다.
+- 이전 대화에 포함된 음악 정보도 확인이 필요한 경우
+  신뢰할 수 있는 출처를 통해 검증합니다.
 """
 
 
@@ -109,13 +121,18 @@ def extract_sources(response) -> list[dict]:
     return sources
 
 
-# 음악 정보 웹 검색
-def search_music(query: str) -> dict:
+# 이전 대화를 활용한 음악 정보 웹 검색
+def search_music(
+    query: str,
+    previous_response_id: str | None = None
+) -> dict:
+
     if not query.strip():
         raise ValueError("검색어를 입력해주세요.")
 
     response = client.responses.create(
         model=OPENAI_MODEL,
+        previous_response_id=previous_response_id,
         tools=[WEB_SEARCH_TOOL],
         tool_choice="required",
         instructions=WEB_SEARCH_PROMPT,

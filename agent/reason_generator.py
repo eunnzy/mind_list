@@ -105,6 +105,10 @@ Mind List는 사용자의 감정, 상황, 음악적 취향을 분석하여
 
 [9. 출력 형식]
 
+- 추천곡이 없는 경우 추천곡을 임의로 생성하지 않습니다.
+- 추천 결과가 없다는 사실을 summary에 안내합니다.
+- 추천곡이 없는 경우 track_reasons는 빈 배열로 반환합니다.
+
 반드시 다음 JSON 형식으로만 출력합니다.
 마크다운 코드 블록은 사용하지 않습니다.
 
@@ -167,37 +171,68 @@ def validate_reasons(
 # 실제 추천 결과 기반 추천 이유 생성
 def generate_reasons(
     profile: RecommendationProfile,
-    recommendation_result: dict
+    recommendation_result: dict,
+    previous_response_id: str | None = None,
+    tool_outputs: list[dict] | None = None
 ) -> dict:
 
     tracks = recommendation_result.get("tracks", [])
 
     # 추천곡이 없는 경우 API 호출 방지
-    if not tracks:
+    if not tracks and previous_response_id is None:
         return {
             "summary": recommendation_result.get(
                 "message",
                 "조건에 맞는 추천곡을 찾지 못했습니다."
             ),
-            "track_reasons": []
+            "track_reasons": [],
+            "response_id": None
         }
 
-    # GPT에 전달할 데이터 구성
-    input_data = {
-        "profile": asdict(profile),
-        "recommendation_result": recommendation_result
-    }
+    # Function Calling 응답 체인 연결
+    if previous_response_id is not None:
 
-    # OpenAI API 호출
-    response = client.responses.create(
-        model=OPENAI_MODEL,
-        instructions=REASON_GENERATION_PROMPT,
-        input=json.dumps(
-            input_data,
+        if not tool_outputs:
+            raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
+
+        # 사용자 추천 프로필
+        profile_data = json.dumps(
+            {"profile": asdict(profile)},
             ensure_ascii=False,
             allow_nan=False
         )
-    )
+
+        # Tool 실행 결과와 사용자 프로필 전달
+        response = client.responses.create(
+            model=OPENAI_MODEL,
+            previous_response_id=previous_response_id,
+            instructions=REASON_GENERATION_PROMPT,
+            input=[
+                *tool_outputs,
+                {
+                    "role": "user",
+                    "content": profile_data
+                }
+            ]
+        )
+
+    else:
+
+        # 기존 단독 실행 방식 유지
+        input_data = {
+            "profile": asdict(profile),
+            "recommendation_result": recommendation_result
+        }
+
+        response = client.responses.create(
+            model=OPENAI_MODEL,
+            instructions=REASON_GENERATION_PROMPT,
+            input=json.dumps(
+                input_data,
+                ensure_ascii=False,
+                allow_nan=False
+            )
+        )
 
     # JSON 응답 변환
     try:
@@ -212,4 +247,9 @@ def generate_reasons(
         raise ValueError("추천 이유 생성 결과가 올바르지 않습니다.")
 
     # 실제 추천곡과 생성된 추천 이유 비교
-    return validate_reasons(result, tracks)
+    validated_result = validate_reasons(result, tracks)
+
+    # OpenAI 응답 ID 추가
+    validated_result["response_id"] = response.id
+
+    return validated_result
