@@ -44,3 +44,4 @@ Thumbs.db
 datasets/processed/*
 !datasets/processed/clean.csv
 !datasets/processed/clean_steps.json
+!datasets/processed/extra_kpop.csv

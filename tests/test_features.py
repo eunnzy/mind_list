@@ -54,3 +54,13 @@ def test_level_to_value_aliases_and_errors():
         level_to_value("energy", "super_high", table)
     with pytest.raises(KeyError):
         level_to_value("liveness", "low", table)
+
+
+def test_zero_heavy_feature_gets_distinct_levels():
+    """instrumentalness처럼 0에 몰린 피처도 단계마다 값이 달라야 한다."""
+    df = frame(1000)
+    df["instrumentalness"] = np.where(np.arange(1000) < 700, 0.0, df["instrumentalness"])
+    table = build_feature_levels(df)
+    values = [table["instrumentalness"][lv]["value"] for lv in LEVELS]
+    assert values[0] == 0.0
+    assert all(a < b for a, b in zip(values, values[1:]))
