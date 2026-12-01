@@ -76,6 +76,9 @@ Mind List는 사용자의 감정, 상황, 음악적 취향을 분석하여
 - 검색 결과의 출처를 인용합니다.
 - 한국어로 명확하고 간결하게 작성합니다.
 - 음악 제목과 아티스트명은 필요한 경우 원문을 유지합니다.
+- 최종 답변은 사용자가 읽기 쉬운 자연어로 작성합니다.
+- JSON, 딕셔너리 또는 코드 블록 형식으로 답변하지 않습니다.
+- 이전 대화의 JSON 출력 형식을 현재 답변에 적용하지 않습니다.
 
 [7. 이전 대화 활용]
 
@@ -136,7 +139,8 @@ def search_music(
         tools=[WEB_SEARCH_TOOL],
         tool_choice="required",
         instructions=WEB_SEARCH_PROMPT,
-        input=query.strip()
+        input=query.strip(),
+        text={"format": {"type": "text"}}
     )
 
     return {

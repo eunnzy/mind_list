@@ -233,7 +233,8 @@ def run_agent(
                 clarification_data,
                 ensure_ascii=False,
                 allow_nan=False
-            )
+            ),
+            text={"format": {"type": "text"}}
         )
 
         result_text = clarification_response.output_text
@@ -511,7 +512,8 @@ def run_agent(
                 model=OPENAI_MODEL,
                 previous_response_id=response.id,
                 instructions=FINAL_RESPONSE_PROMPT,
-                input=tool_outputs
+                input=tool_outputs,
+                text={"format": {"type": "text"}}
             )
 
             result_text = final_response.output_text
