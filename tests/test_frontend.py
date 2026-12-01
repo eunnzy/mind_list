@@ -243,6 +243,72 @@ def test_flow_chart_percent(monkeypatch):
     assert data.loc[data["구분"] == "목표 밝기", "퍼센트"].tolist() == ["-", "50%"]   # 값 없음 → "-"
 
 
+# ── 👍👎 · 칩 · 대화 초기화 ──────────────────────────
+
+def test_feedback_buttons_toggle(run_app, playlist_reply):
+    profile, result, reasons = playlist_reply
+    at = send(run_app([make_reply(profile=profile, artifacts={"playlist": result, "track_reasons": reasons})]))
+    tid = at.session_state["playlist"].tracks["track_id"].iloc[0]
+
+    def click(kind):
+        at.button(key=f"{kind}_{tid}").click().run()
+        assert not at.exception, at.exception
+
+    click("like")
+    assert tid in at.session_state["liked"]
+    click("dis")                                                       # 👍 → 👎 로 바꾸면
+    assert tid in at.session_state["disliked"] and tid not in at.session_state["liked"]
+    click("dis")                                                       # 다시 누르면 취소
+    assert tid not in at.session_state["disliked"]
+
+
+def test_chip_sentence_goes_to_chat(run_app):
+    """칩을 누르면 queue_prompt 가 pending 에 문장을 넣고, 다음 실행에서 채팅처럼 처리된다."""
+    at = run_app([make_reply(text="추천했어요")])
+    chip_sentence = components.CHIPS["🏃 운동"]
+    at.session_state["pending"] = chip_sentence
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["messages"][0] == {"role": "user", "content": chip_sentence}
+    assert last_reply_text(at) == "추천했어요"
+    assert at.session_state["pending"] is None
+
+
+def test_reset_conversation(run_app, playlist_reply):
+    profile, result, reasons = playlist_reply
+    at = send(run_app([make_reply(profile=profile, artifacts={"playlist": result, "track_reasons": reasons})]))
+    at.session_state["liked"] = {"x"}
+    next(b for b in at.button if "대화 초기화" in b.label).click().run()
+    assert not at.exception, at.exception
+    S = at.session_state
+    assert S["messages"] == [] and S["playlist"] is None and S["profile"] is None
+    assert S["liked"] == set() and S["response_id"] is None
+
+
+# ── 빠진 API 키는 화면 대신 터미널 경고로 ────────────────────
+
+def test_log_missing_keys(monkeypatch):
+    import dotenv
+    from views import export
+
+    warnings = []
+    monkeypatch.setattr(export.log, "warning", lambda msg, *args: warnings.append(msg % args))
+    monkeypatch.setattr(dotenv, "dotenv_values",
+                        lambda *a, **k: {"YOUTUBE_API_KEY": "in-file", "SPOTIFY_CLIENT_ID": None})
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "set")
+    monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "set")
+    monkeypatch.setenv("YOUTUBE_API_KEY", "")                          # .env 에 있는데 빈 환경변수가 덮어씀
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)             # .env 에도 없음
+
+    export.log_missing_keys.clear()
+    export.log_missing_keys()
+    export.log_missing_keys.clear()
+
+    assert len(warnings) == 2
+    assert any(w.startswith("SPOTIFY_CLIENT_ID: .env 에 값이 없어요") for w in warnings)
+    assert any(w.startswith("YOUTUBE_API_KEY:") and "새 터미널" in w for w in warnings)
+
+
 # ── 상황 칩: 누르면 항상 추천으로 가도록 요청 문장 ────────────────
 
 def test_chips_ask_for_music():
