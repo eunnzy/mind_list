@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from machine_learning.features import scale
+from machine_learning.features import FEATURES, scale
 
 
 def score_candidates(
@@ -58,6 +58,23 @@ def score_candidates(
         score=score,
     )
     return result.sort_values("score", ascending=False)
+
+def score_external_tracks(tracks: list[dict], profile: dict) -> pd.DataFrame:
+    """
+    카탈로그 밖의 곡(웹 검색 + 실시간 분석값)을 목표 프로필과의 거리로 점수 매긴다.
+
+    tracks: 곡마다 FEATURES 8개 값을 가진 dict 목록. 값이 하나라도 빠진 곡은 제외한다.
+    인기도 정보가 없거나 비교 기준이 달라서 인기도는 점수에 넣지 않고 유사도만 쓴다.
+    """
+    rows = [t for t in tracks if all(t.get(f) is not None for f in FEATURES)]
+    if not rows:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(rows)
+    if "popularity" not in df.columns:
+        df["popularity"] = 0
+    df["popularity"] = df["popularity"].fillna(0)
+    return score_candidates(df, profile, popularity_weight=0.0)
 
 
 if __name__ == "__main__":
