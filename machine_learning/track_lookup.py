@@ -66,11 +66,30 @@ def _models():
     return joblib.load(KMEANS_PATH), joblib.load(NN_PATH)
 
 
-def _artist_ok(artists: set[str], artist: str | None) -> bool:
+# 이보다 짧은 이름(I.N→"in", IU, V)은 부분 일치를 허용하지 않는다 (Minos·Cousins·Vaundy 오인 방지)
+MIN_PARTIAL_LEN = 4
+
+
+def artist_matches(names, artist: str | None) -> bool:
+    """곡의 아티스트 목록(names)에 찾는 아티스트가 있는지. 기호·대소문자 무시.
+
+    정확히 같으면 일치. 부분 일치("bruno mars" ⊂ "bruno mars & x")는 양쪽 모두 4자 이상일 때만.
+    """
     if not artist:
         return True
     a = norm(artist)
-    return any(a == x or a in x or x in a for x in artists)
+    if not a:
+        return True
+    for x in map(norm, names):
+        if a == x:
+            return True
+        if min(len(a), len(x)) >= MIN_PARTIAL_LEN and (a in x or x in a):
+            return True
+    return False
+
+
+def _artist_ok(artists: set[str], artist: str | None) -> bool:
+    return artist_matches(artists, artist)
 
 
 def _result(status: str, title: str, track: dict | None = None, candidates: list[dict] | None = None) -> dict:

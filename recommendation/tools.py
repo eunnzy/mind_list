@@ -44,8 +44,9 @@ def find_track(query: str, artist: str | None = None, *, catalog: pd.DataFrame |
     for mask in (names == q, names.str.contains(q, regex=False)):
         matched = cat[mask]
         if artist:
-            a = str(artist).strip().lower()
-            matched = matched[artists[matched.index].str.contains(a, regex=False)]
+            from machine_learning.track_lookup import artist_matches
+            ok = artists[matched.index].map(lambda s: artist_matches(str(s).split(";"), artist))
+            matched = matched[ok.to_numpy(dtype=bool)]
         if not matched.empty:
             return matched["popularity"].idxmax()
     return None
