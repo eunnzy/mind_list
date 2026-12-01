@@ -159,7 +159,7 @@ clarify로 분류하지 않는다.
 
 - preferred_genres: 사용자가 선호하는 장르 목록
 - excluded_genres: 사용자가 제외하고 싶은 장르 목록
-- preferred_artists: 사용자가 선호하는 아티스트 목록
+- preferred_artists: 사용자가 선호하는 아티스트 목록 (스포티파이 공식 표기로. 예: 방탄소년단 → BTS, 아이유 → IU)
 - track_count: 사용자가 요청한 추천곡 수
 - exclude_explicit: Explicit 표시 곡 제외 여부
 
