@@ -189,10 +189,12 @@ def run_agent(
             parallel_tool_calls=False
         )
 
-        # Custom Tool 실행
+        # Custom Tool 실행 및 사용자 피드백 전달
         tool_outputs, artifacts, tool_calls = process_tool_calls(
             response=response,
-            profile=execution_profile
+            profile=execution_profile,
+            liked=liked,
+            disliked=disliked,
         )
 
         if not tool_outputs:

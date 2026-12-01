@@ -101,19 +101,55 @@ def resolve_recommendation_levels(
         **user_levels,
     }
 
-
 def recommend_playlist(
-    profile: RecommendationProfile
+    profile: RecommendationProfile,
+    liked: set[str] | None = None,
+    disliked: set[str] | None = None,
 ) -> dict:
-    """B파트 플레이리스트 추천 함수를 호출한다."""
+    """B파트 플레이리스트 추천 및 피드백 반영"""
 
     from recommendation.playlist import (
         recommend_playlist as engine_recommend_playlist
     )
+    from recommendation.feedback import (
+        recommend_with_feedback,
+        get_catalog,
+    )
 
-    # 상황별 참고 프로필과 사용자 조건 결합
     final_levels = resolve_recommendation_levels(profile)
 
+    liked = set(liked or ())
+    disliked = set(disliked or ())
+
+    # 싫어요 우선 적용
+    liked -= disliked
+
+    # 좋아요 곡에도 Explicit 제외 조건 적용
+    if liked and not profile.allow_explicit:
+        catalog = get_catalog()
+
+        allowed_ids = set(
+            catalog.loc[
+                ~catalog["explicit"].astype(bool),
+                "track_id"
+            ]
+        )
+
+        liked &= allowed_ids
+
+    # 피드백이 있는 경우
+    if liked or disliked:
+        return recommend_with_feedback(
+            levels=final_levels,
+            n=profile.length,
+            flow=profile.flow,
+            by=profile.by,
+            allow_explicit=profile.allow_explicit,
+            liked_ids=sorted(liked),
+            exclude_ids=sorted(disliked),
+        )
+
+    # 피드백이 없는 경우 기존 추천 유지
     return engine_recommend_playlist(
         levels=final_levels,
         n=profile.length,
@@ -121,7 +157,6 @@ def recommend_playlist(
         by=profile.by,
         allow_explicit=profile.allow_explicit,
     )
-
 
 def find_similar_tracks(
     track_name: str,
@@ -181,11 +216,17 @@ def execute_tool(
     tool_name: str,
     arguments: dict,
     profile: RecommendationProfile,
+    liked: set[str] | None = None,
+    disliked: set[str] | None = None,
 ) -> dict:
     """호출된 Tool 이름에 따라 실제 함수를 실행한다."""
 
     if tool_name == "recommend_playlist":
-        return recommend_playlist(profile)
+        return recommend_playlist(
+            profile=profile,
+            liked=liked,
+            disliked=disliked,
+        )
 
     if tool_name == "find_similar_tracks":
         track_name, artist = extract_track_arguments(arguments)
@@ -206,7 +247,6 @@ def execute_tool(
 
     raise ValueError(f"지원하지 않는 Tool입니다: {tool_name}")
 
-
 def serialize_result(result: dict) -> str:
     """추천 및 분석 결과를 JSON 문자열로 변환한다."""
 
@@ -220,6 +260,8 @@ def serialize_result(result: dict) -> str:
 def process_tool_calls(
     response,
     profile: RecommendationProfile,
+    liked: set[str] | None = None,
+    disliked: set[str] | None = None,
 ) -> tuple[list[dict], dict, list[str]]:
     """GPT의 Function Call을 실행하고 결과를 반환한다."""
 
@@ -238,11 +280,12 @@ def process_tool_calls(
             tool_name=item.name,
             arguments=arguments,
             profile=profile,
+            liked=liked,
+            disliked=disliked,
         )
 
         output = serialize_result(result)
 
-        # 프론트엔드에 전달할 실제 결과
         if item.name == "recommend_playlist":
             artifacts["playlist"] = result
 
@@ -252,10 +295,8 @@ def process_tool_calls(
         elif item.name == "analyze_track":
             artifacts["track_analysis"] = result
 
-        # 실행된 Tool 기록
         tool_calls.append(item.name)
 
-        # GPT에 전달할 함수 실행 결과
         tool_outputs.append({
             "type": "function_call_output",
             "call_id": item.call_id,

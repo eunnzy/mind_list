@@ -190,10 +190,10 @@ export_ui.handle_oauth_callback()
 # ── 사용자 피드백 ──────────────────────────────
 
 def on_feedback(track_id: str, liked: bool):
-    """좋아요/싫어요 상태만 저장한다.
+    """좋아요/싫어요 상태를 저장한다.
 
-    추천 엔진의 피드백 반영 및 곡 교체는
-    아직 연동하지 않는다.
+    저장된 피드백은 다음 플레이리스트 추천에 반영한다.
+    즉시 곡 교체 기능은 아직 연동하지 않는다.
     """
 
     if liked:
@@ -331,8 +331,14 @@ def on_profile_edit(new_profile: RecommendationProfile):
     from agent.tools import recommend_playlist as run_engine
 
     try:
-        result = run_engine(new_profile)
-
+        result = run_engine(
+            new_profile,
+            liked=S.liked,
+            disliked=S.disliked,
+        )
+            
+    
+    
     except Exception:
         logging.exception("추천 조건 수정 후 재추천 오류")
         st.error("다시 추천하는 중 오류가 발생했어요. 터미널의 오류 내용을 확인해 주세요.")
@@ -388,8 +394,8 @@ with st.sidebar:
     )
 
     st.caption(
-        "좋아요·싫어요는 현재 상태만 저장하며 "
-        "추천 결과에는 아직 반영되지 않습니다."
+        "좋아요한 곡은 다음 플레이리스트에 우선 반영하고, "
+        "싫어요한 곡은 추천에서 제외합니다."
     )
 
     st.divider()
