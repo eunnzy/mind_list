@@ -23,8 +23,17 @@ def test_resolve_exact_alias_and_partial():
 
 
 def test_resolve_unknown_genre_is_reported():
+    # VOCAB에는 k-ballad가 없으므로 '발라드'도 못 찾은 이름으로 보고됨
     found, unknown = resolve_genres(["발라드", "jazz", "zzzz"], VOCAB)
     assert found == ["jazz"] and unknown == ["발라드", "zzzz"]
+
+
+def test_korean_indie_and_ballad_aliases():
+    vocab = VOCAB + ["indie", "indie-pop", "k-indie", "k-ballad"]
+    assert resolve_genres(["발라드"], vocab) == (["k-ballad"], [])
+    assert resolve_genres(["한국 인디"], vocab) == (["k-indie"], [])       # 띄어쓰기 → '한국-인디'
+    assert resolve_genres(["인디"], vocab)[0] == ["indie", "indie-pop", "k-indie"]   # 해외+한국 인디
+    assert resolve_genres(["한국 노래"], vocab)[0] == ["k-ballad", "k-indie", "k-pop"]
 
 
 def test_preferred_genre_filters_every_track():
@@ -40,8 +49,13 @@ def test_korean_genre_name_works():
 
 
 def test_unknown_genre_is_ignored_with_warning():
+    r = recommend_playlist(situation="chill", preferred_genres=["트로트"], n=5)   # 카탈로그에 없는 장르
+    assert r["ok"] and r["count"] == 5 and any("트로트" in w for w in r["warnings"])
+
+
+def test_ballad_filters_to_korean_ballad():
     r = recommend_playlist(situation="chill", preferred_genres=["발라드"], n=5)
-    assert r["ok"] and r["count"] == 5 and any("발라드" in w for w in r["warnings"])
+    assert r["ok"] and r["count"] == 5 and all("k-ballad" in g for g in genres_of(r))
 
 
 def test_excluded_genre_never_appears():

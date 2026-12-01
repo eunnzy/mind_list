@@ -15,8 +15,13 @@ ARTIST_BONUS = 0.15   # 선호 아티스트 곡에 더하는 점수 (최종 점�
 
 # 한글/자주 쓰는 표현 -> 카탈로그 장르 (비어 있는 목록은 카탈로그에 없는 장르라는 뜻)
 GENRE_ALIASES = {
-    "케이팝": ["k-pop"], "k팝": ["k-pop"], "kpop": ["k-pop"], "한국": ["k-pop"], "한국노래": ["k-pop"],
-    "제이팝": ["j-pop"], "jpop": ["j-pop"], "일본": ["j-pop", "j-rock", "j-dance", "j-idol", "anime"],
+    "케이팝": ["k-pop"], "k팝": ["k-pop"], "kpop": ["k-pop"],
+    # 한국 곡 전체: A팀 장르 보강(12/1)으로 한국 인디(k-indie)·한국 발라드(k-ballad) 추가
+    "한국": ["k-pop", "k-indie", "k-ballad"], "한국노래": ["k-pop", "k-indie", "k-ballad"],
+    "한국-노래": ["k-pop", "k-indie", "k-ballad"], "가요": ["k-pop", "k-indie", "k-ballad"],
+    "한국-인디": ["k-indie"], "한국인디": ["k-indie"], "k인디": ["k-indie"], "korean-indie": ["k-indie"],
+    "발라드": ["k-ballad"], "한국-발라드": ["k-ballad"], "한국발라드": ["k-ballad"],
+    "제이팝": ["j-pop"], "jpop": ["j-pop"], "j팝": ["j-pop"], "일본": ["j-pop", "j-rock", "j-dance", "j-idol", "anime"],
     "팝": ["pop"], "팝송": ["pop"], "락": ["rock"], "록": ["rock"], "메탈": ["metal"],
     "힙합": ["hip-hop"], "랩": ["hip-hop"], "hiphop": ["hip-hop"],
     "알앤비": ["r-n-b"], "r&b": ["r-n-b"], "rnb": ["r-n-b"], "rb": ["r-n-b"],
@@ -25,7 +30,7 @@ GENRE_ALIASES = {
     "컨트리": ["country"], "블루스": ["blues"], "레게": ["reggae"], "라틴": ["latin"],
     "소울": ["soul"], "펑크": ["punk"], "디스코": ["disco"], "애니": ["anime"], "애니메이션": ["anime"],
     "어쿠스틱": ["acoustic"], "피아노": ["piano"], "앰비언트": ["ambient"], "뉴에이지": ["new-age"],
-    "오페라": ["opera"], "발라드": [],   # 카탈로그에 발라드 장르는 없음
+    "오페라": ["opera"],
 }
 
 
