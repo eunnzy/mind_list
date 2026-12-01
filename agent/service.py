@@ -78,6 +78,9 @@ def run_agent(
     current_ids = list(current_ids or [])
     current_playlist = list(current_playlist or [])
 
+    # 신규 추천이 제한되는 경우 기존 추천 프로필 유지
+    previous_profile = profile
+
     # 응답 및 실행 결과 초기화
     result_text = ""
     result_response_id = response_id
@@ -404,19 +407,68 @@ def run_agent(
 
             recommendation_result = artifacts[artifact_key]
 
-            # 실제 추천 결과 기반 추천 이유 생성
-            reasons = generate_reasons(
-                profile=execution_profile,
-                recommendation_result=recommendation_result,
-                previous_response_id=response.id,
-                tool_outputs=tool_outputs
-            )
+            # 장르 지원 여부 확인
+            preferences = recommendation_result.get("preferences") or {}
+            unknown_genres = preferences.get("unknown_genres") or []
+            supported_genres = preferences.get("genres") or []
 
-            result_text = reasons["summary"]
-            result_response_id = reasons["response_id"]
+            # 요청한 선호 장르가 모두 미지원인 경우
+            if (
+                tool_name == "recommend_playlist"
+                and recommendation_result.get("ok")
+                and execution_profile.preferred_genres
+                and unknown_genres
+                and not supported_genres
+            ):
+                genre_text = ", ".join(unknown_genres)
 
-            # 곡별 추천 이유 저장
-            artifacts["track_reasons"] = reasons["track_reasons"]
+                result_text = (
+                    f"현재 Mind List에서는 {genre_text} 장르를 "
+                    "찾을 수 없어요. "
+                    "다른 장르나 원하는 음악 분위기를 알려주시면 "
+                    "어울리는 곡을 추천해 드릴게요."
+                )
+
+                # Function Calling 응답 체인 마무리
+                final_response = client.responses.create(
+                    model=OPENAI_MODEL,
+                    previous_response_id=response.id,
+                    instructions=(
+                        "요청한 선호 장르를 지원하지 않아 "
+                        "추천 결과를 사용자에게 제공하지 않는다. "
+                        "제공된 안내 메시지만 그대로 반환한다."
+                    ),
+                    input=[
+                        *tool_outputs,
+                        {
+                            "role": "user",
+                            "content": result_text,
+                        },
+                    ],
+                )
+
+                result_response_id = final_response.id
+
+                # 관련 없는 추천 결과 표시 방지
+                artifacts.pop(artifact_key, None)
+
+                # 기존 추천 프로필 유지
+                profile = previous_profile
+
+            else:
+                # 실제 추천 결과 기반 추천 이유 생성
+                reasons = generate_reasons(
+                    profile=execution_profile,
+                    recommendation_result=recommendation_result,
+                    previous_response_id=response.id,
+                    tool_outputs=tool_outputs
+                )
+
+                result_text = reasons["summary"]
+                result_response_id = reasons["response_id"]
+
+                # 곡별 추천 이유 저장
+                artifacts["track_reasons"] = reasons["track_reasons"]
 
         else:
 
