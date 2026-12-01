@@ -110,9 +110,11 @@ def recommend_playlist(
 ) -> dict:
     """B파트 플레이리스트 추천 및 피드백 반영"""
 
-    from recommendation.playlist import (
+    #  recommendation.playlist =>  recommendation.safe 로 변경 
+    from recommendation.safe import (
         recommend_playlist as engine_recommend_playlist
     )
+
     from recommendation.feedback import (
         recommend_with_feedback,
         get_catalog,
@@ -143,7 +145,7 @@ def recommend_playlist(
     excluded = (set(exclude_ids or ()) - liked) | disliked
 
     # 피드백 또는 재추천 조건이 있는 경우
-    if liked or excluded:
+    if liked or excluded :
         return recommend_with_feedback(
             levels=final_levels,
             n=profile.length,
@@ -152,16 +154,29 @@ def recommend_playlist(
             allow_explicit=profile.allow_explicit,
             liked_ids=sorted(liked),
             exclude_ids=sorted(excluded),
+             # 장르 및 아티스트 선호 조건 추가
+            preferred_genres=profile.preferred_genres,
+            excluded_genres=profile.excluded_genres,
+            preferred_artists=profile.preferred_artists
         )
 
+    print("\n\n ============ profile : ")
+    print
+
     # 피드백이 없는 경우 기존 추천 유지
-    return engine_recommend_playlist(
+    result = engine_recommend_playlist(
         levels=final_levels,
         n=profile.length,
         flow=profile.flow,
         by=profile.by,
-        allow_explicit=profile.allow_explicit,
+        # 장르 및 아티스트 선호 조건 추가
+        exclude_explicit=not profile.allow_explicit,
+        preferred_genres=profile.preferred_genres,
+        excluded_genres=profile.excluded_genres,
+        preferred_artists=profile.preferred_artists
     )
+    print("\n\n ********** result = ", result)
+    return result
 
 
 def find_similar_tracks(
