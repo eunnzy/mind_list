@@ -7,7 +7,7 @@ pytestmark = pytest.mark.skipif(not CATALOG_PATH.exists(), reason="catalog.csv �
 
 from recommendation import recommend_playlist  # noqa: E402
 from recommendation.feedback import get_catalog  # noqa: E402
-from recommendation.preferences import resolve_genres  # noqa: E402
+from recommendation.preferences import apply_genre_filters, resolve_genres  # noqa: E402
 from recommendation.tools import find_artist_tracks  # noqa: E402
 
 VOCAB = ["k-pop", "j-pop", "pop", "rock", "hard-rock", "j-rock", "hip-hop", "r-n-b", "jazz", "house", "deep-house"]
@@ -166,3 +166,54 @@ def test_liked_ids_stay_and_artist_fills_the_rest():
     r = recommend_playlist(preferred_artists=["IVE"], n=6, liked_ids=[keep])
     ids = [t["track_id"] for t in r["tracks"]]
     assert keep in ids and r["count"] == 6 and len(ids) == len(set(ids))
+
+
+# ---- 발라드·트로트: 라벨이 붙으면 찾고, 없으면 '없다'고 알린다 ----
+import pandas as pd  # noqa: E402
+
+LABELED = VOCAB + ["k-ballad", "trot"]
+
+
+@pytest.mark.parametrize("name", ["트로트", "트롯", "한국 트로트", "k-trot", "trot", "Trot"])
+def test_trot_names_resolve_when_label_exists(name):
+    assert resolve_genres([name], LABELED) == (["trot"], [])
+
+
+@pytest.mark.parametrize("name", ["발라드", "한국 발라드", "ballad", "k-ballad"])
+def test_ballad_names_resolve_when_label_exists(name):
+    assert resolve_genres([name], LABELED) == (["k-ballad"], [])
+
+
+def test_trot_label_may_be_named_k_trot():
+    # A파트가 라벨을 k-trot 으로 붙여도 B쪽 코드는 그대로 찾는다
+    assert resolve_genres(["트로트"], VOCAB + ["k-trot"]) == (["k-trot"], [])
+
+
+def tiny_catalog():
+    return pd.DataFrame({"track_id": ["a", "b", "c"], "genres": [["k-pop"], ["pop"], ["k-pop", "k-ballad"]]})
+
+
+def test_missing_genre_is_reported_as_unknown_and_not_filtered():
+    cat = tiny_catalog()
+    out, applied, warnings = apply_genre_filters(cat, ["트로트"], [])
+    assert len(out) == len(cat)                                # 라벨이 없으면 장르 제한 없이 진행
+    assert applied["genres"] == [] and applied["unknown_genres"] == ["트로트"]
+    assert any("트로트" in w and "없" in w for w in warnings)
+
+
+def test_partly_missing_genre_keeps_found_ones():
+    out, applied, warnings = apply_genre_filters(tiny_catalog(), ["발라드", "트로트"], [])
+    assert list(out["track_id"]) == ["c"]
+    assert applied["genres"] == ["k-ballad"] and applied["unknown_genres"] == ["트로트"]
+
+
+def test_unknown_excluded_genre_is_reported_too():
+    _, applied, _ = apply_genre_filters(tiny_catalog(), [], ["트로트"])
+    assert applied["unknown_excluded_genres"] == ["트로트"]
+
+
+def test_recommend_playlist_reports_unknown_genre_to_agent():
+    r = recommend_playlist(situation="party", preferred_genres=["없는장르zzz"], n=5)
+    assert r["ok"] and r["count"] == 5                         # 추천은 계속하되
+    assert r["preferences"]["unknown_genres"] == ["없는장르zzz"]  # 에이전트가 읽을 수 있게 알려준다
+    assert any("없는장르zzz" in w for w in r["warnings"])
