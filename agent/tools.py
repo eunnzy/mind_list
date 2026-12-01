@@ -161,7 +161,7 @@ def recommend_playlist(
         )
 
     print("\n\n ============ profile : ")
-    print
+    print(profile)
 
     # 피드백이 없는 경우 기존 추천 유지
     result = engine_recommend_playlist(
@@ -169,7 +169,7 @@ def recommend_playlist(
         n=profile.length,
         flow=profile.flow,
         by=profile.by,
-        # 장르 및 아티스트 선호 조건 추가
+        # 장르 및 아티스트 선호 조건 추가 
         exclude_explicit=not profile.allow_explicit,
         preferred_genres=profile.preferred_genres,
         excluded_genres=profile.excluded_genres,
