@@ -22,7 +22,11 @@ from dataclasses import dataclass, asdict
 from agent.config import client, OPENAI_MODEL
 from agent.intent_analyzer import analyze_intent
 from agent.profile_builder import RecommendationProfile, build_profile
-from agent.tools import RECOMMENDATION_TOOLS, process_tool_calls
+from agent.tools import (
+    RECOMMENDATION_TOOLS,
+    process_tool_calls,
+    resolve_recommendation_levels,
+)
 from agent.search import search_music
 from agent.prompts import (
     FINAL_RESPONSE_PROMPT,
@@ -287,6 +291,26 @@ def run_agent(
                 analysis=analysis,
                 default_length=length
             )
+        # 기존 추천과 신규 추천의 실제 음악 특성 조건 비교
+        filter_liked_by_levels = (
+            previous_profile is None
+            or resolve_recommendation_levels(previous_profile)
+            != resolve_recommendation_levels(execution_profile)
+        )
+
+        # 선호 장르 변경 여부 확인
+        filter_liked_by_genres = (
+            previous_profile is None
+            or set(previous_profile.preferred_genres)
+            != set(execution_profile.preferred_genres)
+        )
+
+        # 선호 아티스트 변경 여부 확인
+        filter_liked_by_artists = (
+            previous_profile is None
+            or set(previous_profile.preferred_artists)
+            != set(execution_profile.preferred_artists)
+        )
 
         # 이전 대화를 연결하여 Function Calling 요청
         response = client.responses.create(
@@ -303,14 +327,24 @@ def run_agent(
 
         # Custom Tool 실행 및 사용자 피드백 전달
         # 재추천 및 특정 곡 교체 정보도 함께 전달
+
+        # 현재 플레이리스트에 포함된 좋아요 곡만 고정 대상으로 사용
+        active_liked = liked.copy()
+
+        if tool_name == "recommend_playlist" and current_ids:
+            active_liked &= set(current_ids)
+
         tool_outputs, artifacts, tool_calls = process_tool_calls(
             response=response,
             profile=execution_profile,
-            liked=liked,
+            liked=active_liked,
             disliked=disliked,
             exclude_ids=exclude_ids,
             current_ids=current_ids,
             replace_positions=replace_positions,
+            filter_liked_by_levels=filter_liked_by_levels,
+            filter_liked_by_genres=filter_liked_by_genres,
+            filter_liked_by_artists=filter_liked_by_artists,
         )
 
         if not tool_outputs:
@@ -415,7 +449,7 @@ def run_agent(
             # 요청한 선호 장르가 모두 미지원인 경우
             if (
                 tool_name == "recommend_playlist"
-                and recommendation_result.get("ok")
+                and recommendation_result.get("ok", True)
                 and execution_profile.preferred_genres
                 and unknown_genres
                 and not supported_genres

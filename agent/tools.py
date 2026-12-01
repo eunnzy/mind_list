@@ -120,6 +120,9 @@ def recommend_playlist(
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
     exclude_ids: set[str] | None = None,
+    filter_liked_by_levels: bool = True,
+    filter_liked_by_genres: bool = True,
+    filter_liked_by_artists: bool = True,
 ) -> dict:
     """B파트 플레이리스트 추천 및 피드백 반영"""
 
@@ -131,6 +134,14 @@ def recommend_playlist(
     from recommendation.feedback import (
         recommend_with_feedback,
         get_catalog,
+        _artist_key,
+    )
+
+    from recommendation.preferences import (
+        catalog_genres,
+        resolve_genres,
+        genre_mask,
+        find_artist_tracks,
     )
 
     final_levels = resolve_recommendation_levels(profile)
@@ -158,13 +169,50 @@ def recommend_playlist(
             ]
 
         # 현재 음악 특성 조건 적용
-        if final_levels:
+        if filter_liked_by_levels and final_levels:
             target_profile = build_target_profile(final_levels)
 
             for feature, (low, high) in target_profile["ranges"].items():
                 liked_tracks = liked_tracks[
                     liked_tracks[feature].between(low, high)
                 ]
+
+        # 전체 카탈로그 기준으로 장르 조건 해석
+        vocab = catalog_genres(catalog)
+
+        preferred, _ = resolve_genres(
+            profile.preferred_genres, vocab
+        )
+        excluded_genres, _ = resolve_genres(
+            profile.excluded_genres, vocab
+        )
+
+        # 선호 아티스트 곡 확인
+        artist_tracks, found_artists, _ = find_artist_tracks(
+            catalog,
+            [_artist_key(name) for name in profile.preferred_artists],
+        )
+        artist_ids = set(artist_tracks["track_id"])
+
+        # 제외 장르는 항상 적용
+        if excluded_genres:
+            liked_tracks = liked_tracks[
+                ~genre_mask(liked_tracks, excluded_genres)
+            ]
+
+        # 선호 장르 변경 시 충돌하는 곡 고정 해제
+        # 선호 아티스트 곡은 B파트 정책에 따라 유지
+        if filter_liked_by_genres and preferred:
+            liked_tracks = liked_tracks[
+                genre_mask(liked_tracks, preferred)
+                | liked_tracks["track_id"].isin(artist_ids)
+            ]
+
+        # 선호 아티스트 변경 시 다른 아티스트 곡 고정 해제
+        if filter_liked_by_artists and found_artists:
+            liked_tracks = liked_tracks[
+                liked_tracks["track_id"].isin(artist_ids)
+            ]
 
         # 현재 조건을 만족하는 좋아요 곡만 고정
         liked &= set(liked_tracks["track_id"])
@@ -357,6 +405,9 @@ def execute_tool(
     exclude_ids: set[str] | None = None,
     current_ids: list[str] | None = None,
     replace_positions: list[int] | None = None,
+    filter_liked_by_levels: bool = True,
+    filter_liked_by_genres: bool = True,
+    filter_liked_by_artists: bool = True,
 ) -> dict:
     """호출된 Tool 이름에 따라 실제 함수를 실행한다."""
 
@@ -366,6 +417,9 @@ def execute_tool(
             liked=liked,
             disliked=disliked,
             exclude_ids=exclude_ids,
+            filter_liked_by_levels=filter_liked_by_levels,
+            filter_liked_by_genres=filter_liked_by_genres,
+            filter_liked_by_artists=filter_liked_by_artists,
         )
 
     if tool_name == "replace_track":
@@ -414,6 +468,9 @@ def process_tool_calls(
     exclude_ids: set[str] | None = None,
     current_ids: list[str] | None = None,
     replace_positions: list[int] | None = None,
+    filter_liked_by_levels: bool = True,
+    filter_liked_by_genres: bool = True,
+    filter_liked_by_artists: bool = True,
 ) -> tuple[list[dict], dict, list[str]]:
     """GPT의 Function Call을 실행하고 결과를 반환한다."""
 
@@ -437,6 +494,9 @@ def process_tool_calls(
             exclude_ids=exclude_ids,
             current_ids=current_ids,
             replace_positions=replace_positions,
+            filter_liked_by_levels=filter_liked_by_levels,
+            filter_liked_by_genres=filter_liked_by_genres,
+            filter_liked_by_artists=filter_liked_by_artists,
         )
 
         output = serialize_result(result)
