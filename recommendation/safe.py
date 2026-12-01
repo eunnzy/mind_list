@@ -19,6 +19,7 @@ from machine_learning.features import (
 from recommendation import feedback
 from recommendation.playlist import FLOWS
 from recommendation.tools import analyze_track as _raw_analyze
+from recommendation.tools import find_artist_tracks as _raw_artist_tracks
 from recommendation.tools import find_similar_tracks as _raw_similar
 
 log = logging.getLogger("recommendation")
@@ -220,7 +221,9 @@ def recommend_playlist(levels=None, situation=None, n=10, flow="keep", by="energ
     목표 단계(levels) 또는 상황(situation)으로 플레이리스트를 만듭니다. 실패해도 예외 대신 오류 dict 를 반환합니다.
     다시 추천: 이미 보여 준 곡/👎 곡은 exclude_ids, 👍 곡은 liked_ids 로 넘기면 됩니다.
     variety(0~1)를 주면 상위 곡들 안에서 조금씩 다른 결과가 나오고, seed 로 고정할 수 있습니다.
-    preferred_genres / excluded_genres 는 선호·제외 장르(영어/한글), preferred_artists 는 선호 아티스트입니다.
+    preferred_genres / excluded_genres 는 선호·제외 장르(영어/한글)입니다.
+    preferred_artists 로 가수를 지정하면 그 가수 곡을 (max_per_artist 와 상관없이) 최대한 많이 먼저 채우고,
+    곡이 모자랄 때만 분위기가 맞는 다른 가수 곡으로 채웁니다. (모자라면 warnings 에 안내가 남습니다)
     levels/situation 이 모두 없어도 되며, 그러면 평균적인 분위기의 인기곡을 추천하고 경고를 남깁니다.
     '''
     warnings = []
@@ -295,6 +298,23 @@ def find_similar_tracks(track_name, artist=None, n=10) -> dict:
 
 
 @_safe
+def find_artist_tracks(artist, n=10, min_popularity=0) -> dict:
+    '''
+    특정 가수의 곡을 인기순으로 찾습니다. (협업곡 포함, 같은 곡의 다른 버전은 하나만)
+    카탈로그에 곡이 모자라거나 없는 것은 오류가 아니라서 ok=True 로 돌려줍니다.
+    status(ok / partial / not_in_catalog)와 next_step("web_search" 면 웹 검색으로 이어서 찾기)을 그대로 전달합니다.
+    '''
+    if not isinstance(artist, str) or not artist.strip():
+        raise ToolError("BAD_ARGUMENT", "artist 는 비어 있지 않은 문자열이어야 합니다")
+    warnings = []
+    n = _to_int("n", n, 10, 1, MAX_N, warnings)
+    min_popularity = _to_int("min_popularity", min_popularity, 0, 0, 100, warnings)
+    # NN 모델까지 불러오지 않도록, 다른 툴이 이미 쓰는 캐시된 카탈로그를 넘긴다
+    result = _raw_artist_tracks(artist.strip(), n, min_popularity=min_popularity, catalog=feedback.get_catalog())
+    return {"ok": True, **result, "warnings": warnings}
+
+
+@_safe
 def analyze_track(track_name, artist=None) -> dict:
     '''곡 하나의 분위기 군집과 특성별 단계를 분석합니다.'''
     if not isinstance(track_name, str) or not track_name.strip():
@@ -340,7 +360,10 @@ TOOL_SCHEMAS = [
                 "excluded_genres": {"type": "array", "items": {"type": "string"},
                                     "description": "빼고 싶은 장르"},
                 "preferred_artists": {"type": "array", "items": {"type": "string"},
-                                      "description": "선호 아티스트 (분위기가 맞으면 우선 추천)"},
+                                      "description": ("선호 아티스트 (스포티파이 표기, 예: IVE, 아이유 → IU). "
+                                                      "지정하면 그 가수 곡을 최대한 많이 먼저 추천하고, "
+                                                      "곡이 부족할 때만 다른 가수 곡으로 채운다. "
+                                                      "'IVE 노래만 추천해줘'처럼 가수를 콕 집어 요청할 때도 사용")},
             },
             "required": [],
         },
@@ -385,6 +408,21 @@ TOOL_SCHEMAS = [
     },
     {
         "type": "function",
+        "name": "find_artist_tracks",
+        "description": ("특정 가수의 곡을 인기순으로 찾는다. 곡 이름은 반드시 이 결과만 사용한다. "
+                        "status 가 partial/not_in_catalog 이고 next_step 이 web_search 이면 웹 검색으로 이어서 찾는다."),
+        "strict": False,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "artist": {"type": "string", "description": "가수 이름 (스포티파이 표기, 예: IVE, 아이유 → IU)"},
+                "n": {"type": "integer", "description": f"곡 수 (1~{MAX_N}, 기본 10)"},
+            },
+            "required": ["artist"],
+        },
+    },
+    {
+        "type": "function",
         "name": "analyze_track",
         "description": "곡 하나의 분위기 군집과 특성별 단계, 한 줄 설명을 알려준다.",
         "strict": False,
@@ -403,6 +441,7 @@ TOOL_FUNCTIONS = {
     "recommend_playlist": recommend_playlist,
     "replace_track": replace_track,
     "find_similar_tracks": find_similar_tracks,
+    "find_artist_tracks": find_artist_tracks,
     "analyze_track": analyze_track,
 }
 

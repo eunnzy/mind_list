@@ -95,4 +95,4 @@ def test_run_function_call_never_raises_and_returns_json(name, args, expected):
 def test_tool_schemas_are_json_serializable():
     json.dumps(TOOL_SCHEMAS)
     assert {s["name"] for s in TOOL_SCHEMAS} == {
-        "recommend_playlist", "replace_track", "find_similar_tracks", "analyze_track"}
+        "recommend_playlist", "replace_track", "find_similar_tracks", "find_artist_tracks", "analyze_track"}
