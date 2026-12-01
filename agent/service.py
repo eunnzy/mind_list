@@ -1,3 +1,4 @@
+
 """
 AI Agent의 전체 실행 흐름을 관리한다.
 
@@ -6,6 +7,7 @@ AI Agent의 전체 실행 흐름을 관리한다.
 - 기본 추천곡 수 설정 연동
 - 감정 기반 대화 및 추가 질문
 - 추천 목표 프로필 생성
+- 기존 추천 조건 유지 및 재추천
 - Custom Tool 및 Function Calling
 - 검색 기능 연동
 - 개인화된 추천 이유 생성
@@ -53,7 +55,8 @@ def run_agent(
     length: int = 15,
     profile: RecommendationProfile | None = None,
     liked: set[str] | None = None,
-    disliked: set[str] | None = None
+    disliked: set[str] | None = None,
+    current_ids: set[str] | None = None,
 ) -> tuple[AgentTurn, AgentContext]:
     """AI Agent 실행"""
 
@@ -75,6 +78,7 @@ def run_agent(
     artifacts = {}
     tool_calls = []
     tool_name = None
+    exclude_ids = set()
 
     # 이전 대화, 추천 프로필 및 기본 곡 수 기반 의도 분석
     analysis = analyze_intent(
@@ -97,6 +101,25 @@ def run_agent(
         )
 
         tool_name = analysis.intent
+
+    elif analysis.intent == "reroll_playlist":
+
+        # 기존 추천 프로필 또는 플레이리스트가 없는 경우
+        if profile is None or not current_ids:
+
+            result_text = (
+                "먼저 원하는 분위기나 상황을 알려주세요. "
+                "플레이리스트를 추천해 드릴게요!"
+            )
+
+        else:
+
+            # 기존 추천 프로필 그대로 유지
+            tool_name = "recommend_playlist"
+
+            # 현재 플레이리스트 곡 제외
+            # 좋아요한 곡의 유지 여부는 tools.py에서 처리
+            exclude_ids = set(current_ids)
 
     elif analysis.intent == "clarify":
 
@@ -190,11 +213,13 @@ def run_agent(
         )
 
         # Custom Tool 실행 및 사용자 피드백 전달
+        # 재추천 시 기존 추천곡 ID도 함께 전달
         tool_outputs, artifacts, tool_calls = process_tool_calls(
             response=response,
             profile=execution_profile,
             liked=liked,
             disliked=disliked,
+            exclude_ids=exclude_ids,
         )
 
         if not tool_outputs:

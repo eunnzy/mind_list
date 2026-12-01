@@ -101,10 +101,12 @@ def resolve_recommendation_levels(
         **user_levels,
     }
 
+
 def recommend_playlist(
     profile: RecommendationProfile,
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> dict:
     """B파트 플레이리스트 추천 및 피드백 반영"""
 
@@ -137,8 +139,11 @@ def recommend_playlist(
 
         liked &= allowed_ids
 
-    # 피드백이 있는 경우
-    if liked or disliked:
+    # 기존 추천곡 제외 (좋아요한 곡은 유지)
+    excluded = (set(exclude_ids or ()) - liked) | disliked
+
+    # 피드백 또는 재추천 조건이 있는 경우
+    if liked or excluded:
         return recommend_with_feedback(
             levels=final_levels,
             n=profile.length,
@@ -146,7 +151,7 @@ def recommend_playlist(
             by=profile.by,
             allow_explicit=profile.allow_explicit,
             liked_ids=sorted(liked),
-            exclude_ids=sorted(disliked),
+            exclude_ids=sorted(excluded),
         )
 
     # 피드백이 없는 경우 기존 추천 유지
@@ -157,6 +162,7 @@ def recommend_playlist(
         by=profile.by,
         allow_explicit=profile.allow_explicit,
     )
+
 
 def find_similar_tracks(
     track_name: str,
@@ -218,6 +224,7 @@ def execute_tool(
     profile: RecommendationProfile,
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> dict:
     """호출된 Tool 이름에 따라 실제 함수를 실행한다."""
 
@@ -226,6 +233,7 @@ def execute_tool(
             profile=profile,
             liked=liked,
             disliked=disliked,
+            exclude_ids=exclude_ids,
         )
 
     if tool_name == "find_similar_tracks":
@@ -262,6 +270,7 @@ def process_tool_calls(
     profile: RecommendationProfile,
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> tuple[list[dict], dict, list[str]]:
     """GPT의 Function Call을 실행하고 결과를 반환한다."""
 
@@ -282,6 +291,7 @@ def process_tool_calls(
             profile=profile,
             liked=liked,
             disliked=disliked,
+            exclude_ids=exclude_ids,
         )
 
         output = serialize_result(result)

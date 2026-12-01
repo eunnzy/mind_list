@@ -11,11 +11,12 @@ from pydantic import BaseModel
 # 사용자 의도 유형
 IntentType = Literal[
     "recommend_playlist",   # 플레이리스트 추천
+    "reroll_playlist",      # 기존 조건으로 다시 추천
     "find_similar_tracks",   # 유사곡 추천
     "analyze_track",         # 곡 분석
     "search_info",           # 음악 정보 검색
     "clarify",               # 추가 질문 및 감정 기반 대화
-    "unknown"                # 지원하지 않는 요청
+    "unknown"               # 지원하지 않는 요청
 ]
 
 

@@ -268,6 +268,7 @@ def apply_turn(turn, ctx, user_input: str):
 
 # ── 실제 C파트 호출 ────────────────────────────
 
+
 def handle_user_message(text: str):
 
     text = text.strip()
@@ -286,6 +287,17 @@ def handle_user_message(text: str):
 
         try:
 
+            # 현재 일반 플레이리스트의 곡 ID 수집
+            current_ids = set()
+
+            if (
+                S.playlist is not None
+                and S.playlist.source == "playlist"
+            ):
+                current_ids = set(
+                    S.playlist.tracks["track_id"].tolist()
+                )
+
             # D → C → B → A → B → C
             turn, ctx = run_agent(
                 text=text,
@@ -294,6 +306,7 @@ def handle_user_message(text: str):
                 profile=S.profile,
                 liked=S.liked,
                 disliked=S.disliked,
+                current_ids=current_ids,
             )
 
             # C → D
@@ -310,6 +323,7 @@ def handle_user_message(text: str):
                     "VS Code 터미널의 오류 내용을 확인해 주세요."
                 ),
             })
+
 
 
 def queue_prompt(text: str):
