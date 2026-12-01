@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from machine_learning.features import (
-    FEATURES, LEVELS, build_feature_levels, level_range, level_to_value, to_feature_frame,
+    FEATURES, LEVELS, build_feature_levels, fill_target, level_range, level_to_value, to_feature_frame,
 )
 
 
@@ -64,3 +64,53 @@ def test_zero_heavy_feature_gets_distinct_levels():
     values = [table["instrumentalness"][lv]["value"] for lv in LEVELS]
     assert values[0] == 0.0
     assert all(a < b for a, b in zip(values, values[1:]))
+
+
+# ── fill_target (조건부 중앙값) ─────────────────────────────────────
+def correlated(n=2000, seed=1):
+    """energy가 낮을수록 acousticness가 높고 loudness가 낮은 가짜 곡들 (실제 데이터와 같은 방향)."""
+    df = frame(n, seed)
+    df["acousticness"] = (1 - df["energy"]).clip(0, 1)
+    df["loudness"] = -30 + 25 * df["energy"]
+    return to_feature_frame(df)
+
+
+@pytest.fixture
+def ref(monkeypatch):
+    import machine_learning.features as F
+    df = correlated()
+    monkeypatch.setattr(F, "_reference_tracks", lambda: df)
+    return df, build_feature_levels(df)
+
+
+def test_fill_target_uses_tracks_matching_given_levels(ref):
+    df, table = ref
+    t = fill_target({"energy": "low"}, table)
+    assert set(t) == set(FEATURES)
+    assert t["energy"] == table["energy"]["low"]["value"]          # 준 단계는 그대로
+    assert t["acousticness"] > df["acousticness"].median() + 0.2   # 잔잔한 곡 쪽으로 따라옴
+    assert t["loudness"] < df["loudness"].median() - 4
+
+
+def test_fill_target_without_levels_is_overall_median(ref):
+    df, table = ref
+    assert fill_target({}, table) == pytest.approx(df.median().to_dict())
+    assert fill_target({"tempo": None}, table) == pytest.approx(df.median().to_dict())
+
+
+def test_fill_target_falls_back_to_nearest_when_combination_is_rare(ref):
+    df, table = ref
+    # energy 매우 높음 + acousticness 매우 높음: 이 가짜 데이터에선 동시에 만족하는 곡이 0
+    t = fill_target({"energy": "very_high", "acousticness": "very_high", "tempo": "fast"}, table)
+    assert t["energy"] == table["energy"]["very_high"]["value"]
+    assert t["acousticness"] == table["acousticness"]["very_high"]["value"]
+    assert t["tempo"] == table["tempo"]["high"]["value"]           # fast → high
+    assert all(np.isfinite(v) for v in t.values())
+
+
+def test_fill_target_rejects_unknown_feature_or_level(ref):
+    _, table = ref
+    with pytest.raises(KeyError):
+        fill_target({"liveness": "low"}, table)
+    with pytest.raises(ValueError):
+        fill_target({"energy": "super"}, table)
