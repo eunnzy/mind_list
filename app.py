@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 
 import pandas as pd
 import streamlit as st
@@ -17,7 +17,6 @@ st.set_page_config(
 )
 
 from config import DEFAULT_PLAYLIST_LENGTH, ROOT
-from services import spotify, youtube
 from views import components as ui
 from views import export as export_ui
 
@@ -55,6 +54,9 @@ catalog = get_catalog()
 cluster_names = get_cluster_names()
 feature_levels = load_feature_levels()
 
+# 비어 있는 API 키는 화면 대신 터미널에 경고 (서버당 한 번)
+export_ui.log_missing_keys()
+
 
 # ── 화면 표시용 플레이리스트 ────────────────────
 
@@ -63,6 +65,8 @@ class DisplayPlaylist:
     tracks: pd.DataFrame
     profile: RecommendationProfile | None
     title: str
+    # "playlist" = 감정·상황 기반 추천, "similar" = 유사곡 추천
+    source: str = "playlist"
 
 
 def convert_playlist(
@@ -70,6 +74,7 @@ def convert_playlist(
     reasons: list,
     profile: RecommendationProfile | None,
     title: str,
+    source: str = "playlist",
 ) -> DisplayPlaylist | None:
     """실제 B파트 추천 결과를 D파트 화면 형식으로 변환."""
 
@@ -134,6 +139,7 @@ def convert_playlist(
         tracks=pd.DataFrame(rows),
         profile=profile,
         title=title,
+        source=source,
     )
 
 
@@ -238,6 +244,7 @@ def apply_turn(turn, ctx, user_input: str):
             reasons=artifacts.get("track_reasons", []),
             profile=ctx.profile,
             title=user_input,
+            source="similar",
         )
 
     # 실제 대화 상태 저장
@@ -309,6 +316,48 @@ def queue_prompt(text: str):
     S.pending = text
 
 
+# ── 추천 조건 직접 수정 ─────────────────────────
+
+EDITED_SUFFIX = " (직접 수정)"
+
+
+def on_profile_edit(new_profile: RecommendationProfile):
+    """편집기에서 고친 프로필로 추천 엔진만 다시 실행한다 (LLM 호출 없음).
+
+    곡이 바뀌므로 AI 추천 이유는 비워 둔다.
+    """
+
+    # 실제 B파트 추천 엔진 (C파트 Tool 과 같은 경로)
+    from agent.tools import recommend_playlist as run_engine
+
+    try:
+        result = run_engine(new_profile)
+
+    except Exception:
+        logging.exception("추천 조건 수정 후 재추천 오류")
+        st.error("다시 추천하는 중 오류가 발생했어요. 터미널의 오류 내용을 확인해 주세요.")
+        return
+
+    base_title = S.playlist.title.removesuffix(EDITED_SUFFIX)
+
+    new_playlist = convert_playlist(
+        result=result,
+        reasons=[],
+        profile=new_profile,
+        title=base_title + EDITED_SUFFIX,
+    )
+
+    if new_playlist is None:
+        st.warning("이 조건에 맞는 곡을 찾지 못했어요. 조건을 조금 완화해 보세요.")
+        return
+
+    # 다음 대화도 고친 조건을 이어받도록 저장
+    S.profile = new_profile
+    S.playlist = new_playlist
+
+    st.rerun()
+
+
 # ── 사이드바 ───────────────────────────────────
 
 with st.sidebar:
@@ -332,15 +381,10 @@ with st.sidebar:
 
     st.markdown("**연결 상태**")
 
+    # Spotify·YouTube 연결 여부는 사용자에게 보이지 않고 터미널 로그로만 (log_missing_keys)
     st.markdown(
-        "- 실제 AI Agent 사용 모드\n"
-        "- 실제 추천 엔진 사용 모드\n"
         f"- 카탈로그: {len(catalog):,}곡\n"
-        f"- 분위기 군집: {len(cluster_names)}개\n"
-        f"- Spotify: "
-        f"{'Web API' if spotify.is_api_enabled() else 'oEmbed (키 없음)'}\n"
-        f"- YouTube: "
-        f"{'Data API' if youtube.is_api_enabled() else '검색 링크'}"
+        f"- 분위기 군집: {len(cluster_names)}개"
     )
 
     st.caption(
@@ -519,21 +563,13 @@ with right:
             f"전체 카탈로그: {len(catalog):,}곡"
         )
 
-        # 실제 C파트 추천 프로필
-        if res.profile is not None:
+        # 실제 C파트 추천 프로필 (유사곡 추천은 프로필을 쓰지 않아 제외)
+        if res.profile is not None and getattr(res, "source", "playlist") == "playlist":
 
-            with st.expander(
-                "🧠 AI가 이렇게 이해했어요"
-            ):
-
-                st.json(
-                    asdict(res.profile)
-                )
-
-                st.caption(
-                    "추천 조건 직접 편집은 "
-                    "추후 연동 예정입니다."
-                )
+            ui.render_profile_editor(
+                res.profile,
+                on_profile_edit,
+            )
 
         # 실제 B파트 추천 결과의 오디오 피처
         st.markdown("##### 📈 기분 흐름")

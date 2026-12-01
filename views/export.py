@@ -27,6 +27,7 @@ Spotify 로그인(OAuth)은 브라우저가 Spotify 를 거쳐 앱으로 '돌아
 """
 from __future__ import annotations
 
+import os
 import secrets   # 추측할 수 없는 무작위 문자열(state) 생성용
 import time
 
@@ -49,6 +50,36 @@ if not log.handlers:   # Streamlit 은 자기 로거만 설정하므로, 이 로
 # 로그인하러 갈 때 맡겨 둘 세션 상태 키들 (돌아오면 이 값들로 화면을 복원한다)
 SNAPSHOT_KEYS = ["messages", "response_id", "playlist", "profile", "liked", "disliked", "length"]
 PENDING_TTL = 15 * 60   # 맡겨 둔 상태의 보관 시간: 15분 (그 안에 로그인하고 돌아와야 한다)
+
+
+# 키가 없을 때 꺼지는 기능 (사용자 화면에는 안내하지 않고 터미널 로그로만 알린다)
+_KEY_FEATURES = {
+    "SPOTIFY_CLIENT_ID": "Spotify 플레이리스트 만들기 · 앨범 정보",
+    "SPOTIFY_CLIENT_SECRET": "Spotify 플레이리스트 만들기 · 앨범 정보",
+    "SPOTIFY_REDIRECT_URI": "Spotify 플레이리스트 만들기",
+    "YOUTUBE_API_KEY": "YouTube 재생목록 · 곡별 영상 바로가기",
+}
+
+
+@st.cache_resource
+def log_missing_keys() -> None:
+    """서버가 켜질 때 한 번, 비어 있는 키와 꺼지는 기능을 터미널에 경고로 남긴다 (app.py 에서 호출).
+
+    .env 에는 값이 있는데 못 읽은 경우(터미널에 같은 이름의 빈 환경변수가 있으면
+    load_dotenv 가 .env 값을 무시한다)도 따로 알려 준다.
+    """
+    from dotenv import dotenv_values
+    from config import ROOT
+
+    in_file = dotenv_values(ROOT / ".env")
+    for key, feature in _KEY_FEATURES.items():
+        if os.getenv(key):
+            continue
+        if in_file.get(key):
+            log.warning("%s: .env 에는 값이 있지만 터미널 환경변수가 덮어써서 읽지 못했어요 → %s 기능 꺼짐. "
+                        "새 터미널에서 다시 실행하세요.", key, feature)
+        else:
+            log.warning("%s: .env 에 값이 없어요 → %s 기능 꺼짐", key, feature)
 
 
 @st.cache_resource
@@ -148,6 +179,12 @@ def _spotify_tab(tracks: pd.DataFrame, default_name: str) -> None:
         _copy_links_expander(tracks)
         return
 
+    if not spotify_export.is_configured():
+        # ② Spotify 키가 없음 → 만들기 기능은 숨기고, 링크 복사 방법만 펼쳐서 보여 준다
+        #    (이유는 사용자 화면이 아니라 터미널 로그로: log_missing_keys)
+        _copy_links_expander(tracks, expanded=True)
+        return
+
     st.caption("Spotify 에서 전체를 이어 들으려면 내 계정에 플레이리스트를 먼저 만들어야 해요.")
     # key 가 있으므로 사용자가 고친 이름은 rerun 후에도 유지된다
     name = st.text_input("플레이리스트 이름", value=default_name, key="export_name")
@@ -156,12 +193,9 @@ def _spotify_tab(tracks: pd.DataFrame, default_name: str) -> None:
 
 
 def _spotify_create(name: str, tracks: pd.DataFrame) -> None:
-    """Spotify 플레이리스트를 만드는 버튼 (키 없음 / 로그인됨 / 로그인 전)."""
+    """Spotify 플레이리스트를 만드는 버튼 (할당량 소진 / 로그인됨 / 로그인 전). 키가 없으면 호출되지 않는다."""
     S = st.session_state
-    if not spotify_export.is_configured():
-        # ② .env 에 Spotify 키가 없음 → 안내만
-        st.caption("`.env` 에 SPOTIFY_CLIENT_ID / SECRET 을 넣으면 내 계정에 바로 만들 수 있어요.")
-    elif left := spotify_export.quota_remaining():
+    if left := spotify_export.quota_remaining():
         # ⑤ 할당량 소진으로 막힌 동안 → 눌러도 실패하므로 버튼을 막고 대체 방법을 안내 (모든 사용자 공통)
         st.warning(f"{spotify_export.QUOTA_MESSAGE}  \n(약 {max(left // 60, 1)}분 뒤에 다시 만들 수 있어요)")
         st.button("Spotify 플레이리스트 만들기", width="stretch", disabled=True, key="spotify_create_blocked")
@@ -178,11 +212,11 @@ def _spotify_create(name: str, tracks: pd.DataFrame) -> None:
         st.caption("새 탭에서 로그인하면 그 탭에 플레이리스트가 만들어져요.")
 
 
-def _copy_links_expander(tracks: pd.DataFrame) -> None:
+def _copy_links_expander(tracks: pd.DataFrame, expanded: bool = False) -> None:
     """Spotify API 연동 없이, 곡 링크를 데스크톱 앱 플레이리스트에 붙여넣는 방법 (접는 영역)."""
-    # 할당량 소진으로 플레이리스트를 만들 수 없는 동안에는 이 대체 방법을 펼쳐서 보여 준다
+    # 플레이리스트를 만들 수 없을 때(키 없음 · 할당량 소진)는 이 대체 방법을 펼쳐서 보여 준다
     with st.expander("📋 로그인 없이: 곡 링크 복사 → Spotify 데스크톱 앱에 붙여넣기",
-                     expanded=spotify_export.quota_remaining() > 0):
+                     expanded=expanded or spotify_export.quota_remaining() > 0):
         st.caption(
             "⚠️ 웹 플레이어(open.spotify.com)에서는 안 되고, **데스크톱 앱**에서만 돼요.  \n"
             "1. 아래 상자 오른쪽 위 📋 아이콘으로 전체 복사  \n"
@@ -212,8 +246,7 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
     S = st.session_state
     if not youtube.is_api_enabled():
         # 키가 없으면 영상 ID 를 찾을 수 없다 → 곡별 '검색 결과' 링크만
-        st.caption("`.env` 에 YOUTUBE_API_KEY 를 넣으면 전체 이어 재생과 곡별 영상 바로가기가 돼요. "
-                   "지금은 곡을 누르면 YouTube 검색 결과가 열려요.")
+        # (이유는 사용자 화면이 아니라 터미널 로그로: log_missing_keys)
         _youtube_track_list(tracks, resolve=False)
         return
 
@@ -231,7 +264,8 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
         _youtube_track_list(tracks, resolve=True)
         return
 
-    st.caption("곡마다 YouTube 영상을 찾아 전체를 이어 재생해요. (곡당 쿼터 100, 하루 약 6번)")
+    # (참고) 곡당 쿼터 100 → 하루 약 6번. 사용자 화면에는 보여 주지 않는다.
+    st.caption("곡마다 YouTube 영상을 찾아 전체를 이어 재생해요.")
     if st.button("YouTube 재생목록 만들기", width="stretch", type="primary"):
         # 곡마다 YouTube 검색 → 하루 한도가 있으므로 버튼을 눌렀을 때만 실행
         with st.spinner("YouTube 에서 곡을 찾는 중..."):
@@ -244,7 +278,8 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
             log.warning("YouTube 쿼터 초과로 재생목록을 만들지 못함 (%d곡)", len(tracks))
             st.warning(youtube.QUOTA_MESSAGE)
         else:
-            st.warning("YouTube 영상을 찾지 못했어요. API 키를 확인해 주세요.")
+            log.warning("YouTube 영상을 한 곡도 찾지 못함 (%d곡) — YOUTUBE_API_KEY 가 유효한지 확인", len(tracks))
+            st.warning("YouTube 영상을 찾지 못했어요. 아래 곡을 누르면 검색 결과가 열려요.")
         _youtube_track_list(tracks, resolve=False)   # 쿼터를 더 쓰지 않고 곡별 검색 결과 링크만
 
 

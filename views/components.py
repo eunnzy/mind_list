@@ -9,7 +9,6 @@ app.py 가 "무엇을 어디에 그릴지"를 정한다면, 이 파일은 "각 �
 """
 from __future__ import annotations
 
-import copy
 import dataclasses
 from typing import Any, Callable
 
@@ -74,19 +73,6 @@ def value_to_level(feature: str, value: float | None, levels: dict | None = None
     return min(level_options(feature, levels), key=lambda o: abs(o[1] - value))[0]
 
 
-def _with_changes(profile: Any, **changes) -> Any:
-    """추천 조건에서 바뀐 '새' 추천 조건을 만든다 (원본은 그대로).
-
-    추천 조건 클래스 이름을 몰라도 되도록, dataclass 면 dataclasses.replace,
-    아니면 복사본에 값을 덮어쓴다. 편집기에 없는 필드(장르 등)는 원래 값이 그대로 남는다.
-    """
-    if dataclasses.is_dataclass(profile) and not isinstance(profile, type):
-        return dataclasses.replace(profile, **changes)
-    new = copy.copy(profile)
-    for k, v in changes.items():
-        setattr(new, k, v)
-    return new
-
 # 앨범 사진이 없을 때 대신 보여 줄 회색 이미지 (가운데 ♪ 표시)
 PLACEHOLDER_IMG = "https://placehold.co/300x300/1e1e1e/8a8a8a?text=%E2%99%AA"
 
@@ -129,89 +115,106 @@ def render_chips(on_pick: Callable[[str], None]) -> None:
 
 
 # ── 'AI가 이렇게 이해했어요' 편집기 ──────────────────────
-def _pref_slider(label: str, feature: str, profile: Any, levels: dict | None, key: str):
-    """선호 특성 하나를 '상관없음 / 매우 낮음 … 매우 높음' 단계 슬라이더로 그린다.
+# 편집기에 보여 줄 특성 순서 (agent/schemas.py 의 AudioFeatures 8개)
+EDITOR_FEATURES = [
+    "energy", "valence", "danceability", "tempo",
+    "acousticness", "instrumentalness", "speechiness", "loudness",
+]
+# 플레이리스트 재생 흐름 (agent/schemas.py 의 PlaylistFlow)
+FLOW_KO = {"keep": "유지 (점수순)", "up": "점점 고조", "down": "점점 차분", "arc": "올라갔다 내려옴"}
 
-    내부 값은 "any", "low", "high" 같은 코드이고, format_func 로 한국어 이름을 보여 준다.
-    현재 추천 조건의 숫자 값(예: 0.70)은 목표값이 가장 가까운 단계(high)로 바꿔 초기 위치로 쓴다.
+
+def _level_slider(feature: str, profile: Any):
+    """특성 하나를 '상관없음 / 매우 낮음 … 매우 높음' 단계 슬라이더로 그린다.
+
+    profile.levels 에 없는 특성은 AI 가 지정하지 않은 것이라 '상관없음'(any)에서 시작한다.
+    key 를 주지 않아서, 새 추천으로 profile 이 바뀌면 슬라이더도 새 값으로 다시 그려진다.
     """
-    opts = level_options(feature, levels)
-    options = ["any", *(code for code, _, _ in opts)]
-    names = {"any": "상관없음", **{code: name for code, _, name in opts}}
-    current = value_to_level(feature, profile.prefs.get(feature), levels) or "any"
-    return st.select_slider(label, options, value=current, format_func=names.get, key=key)
+    names = TEMPO_KO if feature == "tempo" else LEVEL_KO
+    options = ["any", *LEVELS]
+    current = profile.levels.get(feature)
+    return st.select_slider(
+        FEATURE_KO[feature], options,
+        value=current if current in options else "any",
+        format_func=lambda c: "상관없음" if c == "any" else names[c],
+    )
 
 
-def render_profile_editor(profile: Any, catalog, on_apply: Callable[[Any], None]) -> None:
-    """AI 가 해석한 추천 조건을 사용자가 직접 고치는 편집기.
+def render_profile_editor(profile: Any, on_apply: Callable[[Any], None]) -> None:
+    """AI 가 해석한 추천 조건(agent.profile_builder.RecommendationProfile)을 사용자가 직접 고치는 편집기.
 
-    [다시 추천]을 누르면 고친 값을 반영한 새 추천 조건을 on_apply 로 넘긴다
+    [다시 추천]을 누르면 고친 값을 반영한 새 프로필을 on_apply 로 넘긴다
     → app.py 의 on_profile_edit → 추천 엔진만 다시 실행 (LLM 호출 없음).
 
-    profile 에서 읽는 필드: situation, start_energy, start_valence, end_energy, end_valence,
-                           prefs{특성: 값}, mood_clusters[군집 번호], length
-    catalog 에서 읽는 값: cluster_names({번호: 이름}), feature_levels(없으면 대략값)
+    고칠 수 있는 필드: levels, flow, by, reference_situation, length, allow_explicit
+    (추천 엔진이 실제로 쓰는 값들. 감정·장르·아티스트는 엔진에 전달되지 않아 읽기 전용으로만 보여 준다)
     """
-    levels = getattr(catalog, "feature_levels", None)   # models/feature_levels.json 내용
     # expander: 기본은 접혀 있고, 눌러서 펼친다
     with st.expander("🧠 AI가 이렇게 이해했어요 — 직접 수정", expanded=False):
+        # AI 가 이해한 감정·상황 요약 (읽기 전용)
+        info = [
+            ("현재 감정", profile.current_emotion),
+            ("원하는 분위기", profile.target_mood),
+            ("상황", profile.situation),
+            ("선호 장르", ", ".join(profile.preferred_genres)),
+            ("제외 장르", ", ".join(profile.excluded_genres)),
+            ("선호 아티스트", ", ".join(profile.preferred_artists)),
+        ]
+        lines = [f"- **{k}**: {v}" for k, v in info if v]
+        if lines:
+            st.markdown("\n".join(lines))
+
         # form: 슬라이더를 여러 개 움직이는 동안에는 rerun 하지 않고, 제출 버튼을 눌렀을 때 한 번에 반영
         # (form 이 없으면 슬라이더를 움직일 때마다 화면 전체가 다시 실행된다)
         with st.form("profile_form", border=False):
-            # 상황 선택: "none" 은 '지정 안 함'
-            sit_opts = ["none", *SITUATIONS]
-            situation = st.selectbox(
-                "상황", sit_opts, index=sit_opts.index(profile.situation or "none"),
-                format_func=lambda s: "지정 안 함" if s == "none" else SITUATION_KO[s],
-            )
-            # 시작 / 끝을 두 칸으로 나란히: 기분 흐름은 '시작 → 끝'으로 정의된다
-            c1, c2 = st.columns(2)
-            with c1:
-                st.caption("▶ 시작")
-                # st.slider(이름, 최소, 최대, 현재값, 간격)
-                se = st.slider("시작 에너지", 0.0, 1.0, float(profile.start_energy), 0.05)
-                sv = st.slider("시작 밝기", 0.0, 1.0, float(profile.start_valence), 0.05)
-            with c2:
-                st.caption("■ 끝")
-                ee = st.slider("끝 에너지", 0.0, 1.0, float(profile.end_energy), 0.05)
-                ev = st.slider("끝 밝기", 0.0, 1.0, float(profile.end_valence), 0.05)
-
-            # 선호 특성 4개를 2열로 번갈아 배치 (짝수 번째 → 왼쪽, 홀수 번째 → 오른쪽)
-            st.caption("선호 특성")
+            # 특성 8개를 2열로 번갈아 배치 (짝수 번째 → 왼쪽, 홀수 번째 → 오른쪽)
+            st.caption("음악 특성")
             p1, p2 = st.columns(2)
-            prefs_raw = {}
-            for i, f in enumerate(["acousticness", "instrumentalness", "danceability", "tempo"]):
+            levels_raw = {}
+            for i, f in enumerate(EDITOR_FEATURES):
                 with (p1 if i % 2 == 0 else p2):
-                    prefs_raw[f] = _pref_slider(FEATURE_KO[f], f, profile, levels, f"pref_{f}")
+                    levels_raw[f] = _level_slider(f, profile)
 
-            # 분위기 군집: 군집 번호 대신 사람이 붙인 이름으로 고르게 한다
-            mood_names = list(catalog.cluster_names.values())
-            moods = st.multiselect(
-                "선호 분위기 군집", mood_names,
-                default=[catalog.cluster_names[c] for c in profile.mood_clusters],
+            # 재생 흐름과 그 기준 특성
+            f1, f2 = st.columns(2)
+            with f1:
+                flow_opts = list(FLOW_KO)
+                flow = st.selectbox(
+                    "재생 흐름", flow_opts,
+                    index=flow_opts.index(profile.flow) if profile.flow in flow_opts else 0,
+                    format_func=lambda c: FLOW_KO[c],
+                )
+            with f2:
+                by = st.selectbox(
+                    "흐름 기준", EDITOR_FEATURES,
+                    index=EDITOR_FEATURES.index(profile.by) if profile.by in EDITOR_FEATURES else 0,
+                    format_func=lambda c: FEATURE_KO[c],
+                )
+
+            # 상황별 기본 특성: 고른 상황의 기본값 위에 위 슬라이더 값이 우선 적용된다
+            ref_opts = ["none", *SITUATIONS]
+            ref = st.selectbox(
+                "상황별 기본값", ref_opts,
+                index=ref_opts.index(profile.reference_situation)
+                if profile.reference_situation in ref_opts else 0,
+                format_func=lambda s: "사용 안 함" if s == "none" else SITUATION_KO[s],
+                help="고른 상황의 기본 특성이 깔리고, 위에서 지정한 특성이 우선 적용돼요.",
             )
+
             length = st.slider("곡 수", 5, 40, int(profile.length))
+            allow_explicit = st.toggle("선정적 표현이 있는 곡 포함", value=bool(profile.allow_explicit))
 
             # form_submit_button 은 눌린 실행에서만 True 를 돌려준다
             if st.form_submit_button("🔁 이 설정으로 다시 추천", width="stretch", type="primary"):
-                # 단계 값("high" 등) → 숫자 값으로 바꿔 prefs 를 만든다. "any" 는 선호 없음이라 뺀다.
-                # 숫자는 AI 쪽 level_to_value() 와 같은 표(feature_levels)의 목표값을 쓴다.
-                prefs = {}
-                for f, lv in prefs_raw.items():
-                    if lv == "any":
-                        continue
-                    # 레벨을 바꾸지 않았으면 피드백으로 미세조정된 숫자값을 유지
-                    # 예) 👍로 0.706 → 0.74 가 됐는데 슬라이더는 여전히 '높음'이면 0.74 를 그대로 둔다
-                    old = profile.prefs.get(f)
-                    same = old is not None and value_to_level(f, old, levels) == lv
-                    prefs[f] = old if same else feature_level_values(f, levels)[lv]
-                # 군집 이름 → 번호 (cluster_names 를 뒤집어 만든다)
-                name_to_id = {name: i for i, name in catalog.cluster_names.items()}
-                on_apply(_with_changes(
+                on_apply(dataclasses.replace(
                     profile,
-                    situation=None if situation == "none" else situation,
-                    start_energy=se, start_valence=sv, end_energy=ee, end_valence=ev,
-                    prefs=prefs, mood_clusters=[name_to_id[m] for m in moods], length=length,
+                    # "any" 는 지정 안 함이라 뺀다
+                    levels={f: lv for f, lv in levels_raw.items() if lv != "any"},
+                    flow=flow,
+                    by=by,
+                    reference_situation=None if ref == "none" else ref,
+                    length=length,
+                    allow_explicit=allow_explicit,
                 ))
 
 
@@ -233,6 +236,9 @@ def render_flow_chart(tracks: pd.DataFrame) -> None:
             {"곡 순서": r["position"], "값": r["valence"], "구분": "밝기", "곡": label, "종류": "실제"},
         ]
     data = pd.DataFrame(rows)
+    # 0~1 값을 0~100(%)으로 바꿔서 그린다. 툴팁용 글자(예: "73%")도 따로 만든다.
+    data["값"] = data["값"].astype(float) * 100
+    data["퍼센트"] = data["값"].map(lambda v: "-" if pd.isna(v) else f"{v:.0f}%")
     # 색: 에너지 계열 = 주황/노랑, 밝기 계열 = 파랑/연파랑. 범례는 그래프 아래에.
     color = alt.Color("구분:N", scale=alt.Scale(
         domain=["에너지", "목표 에너지", "밝기", "목표 밝기"],
@@ -242,9 +248,11 @@ def render_flow_chart(tracks: pd.DataFrame) -> None:
     # ":Q" = 숫자(quantitative), ":N" = 범주(nominal)
     base = alt.Chart(data).encode(
         x=alt.X("곡 순서:Q", axis=alt.Axis(tickMinStep=1)),
-        y=alt.Y("값:Q", scale=alt.Scale(domain=[0, 1])),     # y 축은 항상 0~1 로 고정
+        # y 축은 항상 0~100 으로 고정하고, 눈금에 % 를 붙인다
+        y=alt.Y("값:Q", title="값 (%)", scale=alt.Scale(domain=[0, 100]),
+                axis=alt.Axis(labelExpr="datum.value + '%'")),
         color=color,
-        tooltip=["곡", "구분", alt.Tooltip("값:Q", format=".2f")],
+        tooltip=["곡", "구분", alt.Tooltip("퍼센트:N", title="값")],
     )
     target = base.transform_filter("datum.종류 == '목표'").mark_line(strokeDash=[5, 4], strokeWidth=2)
     actual = base.transform_filter("datum.종류 == '실제'").mark_line(point=True, strokeWidth=2.5)
@@ -303,7 +311,7 @@ def render_track_cards(tracks: pd.DataFrame, liked: set[str], disliked: set[str]
                 tags = [f"`{r['mood_name']}`", f"에너지 {r['energy']:.2f}", f"밝기 {r['valence']:.2f}"]
                 st.caption(" · ".join(tags))
                 # 추천 엔진이 만든 추천 이유 (예: "휴식 적합도 39% · 목표 분위기 일치 96%")
-                if isinstance(r.get("why"), str):
+                if isinstance(r.get("why"), str) and r["why"].strip():
                     st.caption(f"💡 {r['why']}")
             with c_act:
                 # 👍/👎 버튼: 눌리면 on_feedback(tid, True/False) 가 콜백으로 실행된다.
