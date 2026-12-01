@@ -18,6 +18,7 @@ ReccoBeats에서 받은 곡은 catalog에 저장하지 않음 (NN 인덱스를 �
 from __future__ import annotations
 
 import re
+import unicodedata
 from functools import lru_cache
 
 import joblib
@@ -58,7 +59,7 @@ def _catalog() -> pd.DataFrame:
     cat = load_catalog()
     cat = cat.assign(track_name=cat["track_name"].fillna(""), artists=cat["artists"].fillna(""))
     return cat.assign(_title=cat["track_name"].map(lambda t: norm(base_title(t))),
-                      _artists=cat["artists"].str.split(";").map(lambda a: {norm(x) for x in a}))
+                      _artists=cat["artists"].str.split(";").map(lambda a: {artist_key(x) for x in a}))
 
 
 @lru_cache(maxsize=1)
@@ -66,26 +67,25 @@ def _models():
     return joblib.load(KMEANS_PATH), joblib.load(NN_PATH)
 
 
-# 이보다 짧은 이름(I.N→"in", IU, V)은 부분 일치를 허용하지 않는다 (Minos·Cousins·Vaundy 오인 방지)
-MIN_PARTIAL_LEN = 4
+def artist_key(name) -> str:
+    """아티스트 비교용 키: 악센트(é→e)·앞의 The·기호·대소문자·띄어쓰기 무시."""
+    s = unicodedata.normalize("NFKD", str(name))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"^\s*the\s+", "", s, flags=re.IGNORECASE)
+    return norm(s)
 
 
 def artist_matches(names, artist: str | None) -> bool:
-    """곡의 아티스트 목록(names)에 찾는 아티스트가 있는지. 기호·대소문자 무시.
+    """곡의 아티스트 목록(names) 중 하나와 정확히 같은지. 기호·대소문자·띄어쓰기 무시.
 
-    정확히 같으면 일치. 부분 일치("bruno mars" ⊂ "bruno mars & x")는 양쪽 모두 4자 이상일 때만.
+    부분 일치는 쓰지 않는다 (I.N→Minos, cold→Coldplay, Rain→Trainer 오인 방지).
+    협업곡은 데이터가 아티스트를 이미 나눠 주므로(카탈로그 ;, ReccoBeats 목록) 정확 비교로 충분하다.
+    표기가 다른 같은 사람(아이유↔IU)은 별칭 표에서 처리한다.
     """
     if not artist:
         return True
-    a = norm(artist)
-    if not a:
-        return True
-    for x in map(norm, names):
-        if a == x:
-            return True
-        if min(len(a), len(x)) >= MIN_PARTIAL_LEN and (a in x or x in a):
-            return True
-    return False
+    a = artist_key(artist)
+    return not a or any(a == artist_key(x) for x in names)
 
 
 def _artist_ok(artists: set[str], artist: str | None) -> bool:
@@ -111,7 +111,7 @@ def _from_reccobeats(title: str, artist: str | None) -> list[dict]:
     hits = []
     for t in data.get("content", []):
         names = [a["name"] for a in t["artists"]]
-        if norm(base_title(t["trackTitle"])) != want or not _artist_ok({norm(n) for n in names}, artist):
+        if norm(base_title(t["trackTitle"])) != want or not _artist_ok(set(names), artist):
             continue
         hits.append({"track_id": rb.spotify_id(t), "track_name": t["trackTitle"], "artists": ";".join(names),
                      "popularity": t.get("popularity") or 0})
@@ -176,7 +176,7 @@ def similar_tracks(track: dict, n: int = 10) -> pd.DataFrame:
     out = cat.iloc[idx[0]].assign(distance=dist[0].round(4))
     same = (out["track_id"] == track.get("track_id")) | (
         (out["_title"] == norm(base_title(track.get("track_name", "")))) &
-        out["_artists"].map(lambda a: bool(a & {norm(x) for x in str(track.get("artists", "")).split(";")}))
+        out["_artists"].map(lambda a: bool(a & {artist_key(x) for x in str(track.get("artists", "")).split(";")}))
     )
     return out[~same].head(n)[OUT_COLUMNS + ["distance"]].reset_index(drop=True)
 
