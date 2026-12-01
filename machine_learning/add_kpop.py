@@ -1,6 +1,10 @@
-"""최신 K-pop 추가: ReccoBeats에서 아티스트별 곡을 받아 datasets/processed/extra_kpop.csv로 저장.
+"""최신 곡 추가: ReccoBeats에서 아티스트별 곡을 받아 datasets/processed/extra_kpop.csv로 저장.
 
-실행:  python -m machine_learning.add_kpop      (처음 20~40분, 이후엔 캐시로 수십 초)
+대상: K-pop + J-pop + 한국 인디 + 한국 발라드 (12/1 추가, 사람들이 많이 찾는 장르 보강)
+  - 파일 이름은 처음 만든 그대로(extra_kpop.csv) 둠. 곡마다 genres 열에 장르가 들어감
+  - 한 아티스트가 여러 목록에 있으면 장르를 모두 붙임 (예: HYUKOH → k-pop, k-indie, indie)
+
+실행:  python -m machine_learning.add_kpop      (처음 1~2시간, 이후엔 캐시로 수십 초)
 그다음: python -m machine_learning.train        (catalog·NN 인덱스에 합쳐짐)
 
 - 기존 데이터셋은 2022년 10월에서 멈춰 있고 한국 곡이 거의 없음 → 보완
@@ -22,8 +26,9 @@ from machine_learning.data import (
 EXTRA_PATH = PROCESSED_DIR / "extra_kpop.csv"
 EXTRA_COLUMNS = OUTPUT_COLUMNS + ["release_date", "source"]
 SOURCE = "reccobeats"
-GENRE = "k-pop"
-MAX_ALBUMS_PER_ARTIST = 40   # 최신 앨범부터
+GENRE = "k-pop"               # genres 정보가 없을 때 기본값
+MAX_ALBUMS_PER_ARTIST = 40   # 최신 앨범부터 (K-pop)
+MAX_ALBUMS_OTHER = 25        # J-pop·인디·발라드 (오래 활동한 가수가 많아 최근 앨범 위주)
 
 # 세대·장르(아이돌, 솔로, 발라드, 밴드, 힙합·R&B)가 고르게 섞이도록 고른 아티스트
 ARTISTS = [
@@ -42,6 +47,50 @@ ARTISTS = [
     "ZICO", "Crush", "DEAN", "Heize", "Jay Park", "pH-1", "BIG Naughty", "PSY",
 ]
 
+# J-pop: 최근 인기 아티스트 위주 (기존 데이터셋 j-pop 828곡은 2022년까지 + 해외 곡 섞임)
+JPOP_ARTISTS = [
+    "YOASOBI", "Kenshi Yonezu", "Ado", "Vaundy", "Fujii Kaze", "King Gnu", "Official HIGE DANdism",
+    "Mrs. GREEN APPLE", "Aimer", "LiSA", "Eve", "ヨルシカ", "ZUTOMAYO", "Creepy Nuts", "back number",
+    "RADWIMPS", "Aimyon", "SEKAI NO OWARI", "Hikaru Utada", "BUMP OF CHICKEN", "imase", "tuki.",
+    "Tatsuya Kitani", "Gen Hoshino", "milet", "Uru", "Saucy Dog", "ONE OK ROCK", "Spitz", "Ikimonogakari",
+    "Number_i", "Ryokuoushoku Shakai", "Novelbright", "natori",
+]
+# 한국 인디·밴드
+KINDIE_ARTISTS = [
+    "Silica Gel", "SE SO NEON", "The Black Skirts", "ADOY", "wave to earth", "The Volunteers",
+    "Lee Seung Yoon", "Nerd Connection", "N.Flying", "The Rose", "Busker Busker", "Standing Egg",
+    "Hanroro", "Choi Yu Ree", "Kiha & The Faces", "Peppertones", "Guckkasten", "Dragon Pony",
+    "Xdinary Heroes", "Jaurim", "Nell", "Thornapple", "SURL", "O.WHEN",
+    # K-pop 목록에도 있는 밴드·인디 (장르 추가로 붙음)
+    "HYUKOH", "Jannabi", "Car, the garden", "10CM", "LUCY", "DAY6",
+]
+# 한국 발라드
+KBALLAD_ARTISTS = [
+    "Sung Si Kyung", "Park Hyo Shin", "Naul", "K.will", "Davichi", "Baek Z Young", "Ailee",
+    "Jung Seung Hwan", "Lee Mujin", "MeloMance", "Gummy", "SG WANNABE", "Huh Gak", "Yoon Jong Shin",
+    "Kim Bumsoo", "Roy Kim", "Kim Kwang Seok", "Lee Moon Sae", "Kyuhyun", "2AM", "WSG WANNABE",
+    "Kim Na Young", "Lee Seok Hoon", "Lee Juck", "Paul Kim", "AKMU", "BOL4",
+]
+# 장르 이름 → (아티스트, 붙일 genres, 아티스트당 앨범 수)
+# 'indie'는 기존 데이터셋 장르와 같은 이름이라 추천 엔진의 "인디" 필터에 바로 걸림
+GENRE_GROUPS: dict[str, tuple[list[str], list[str], int]] = {
+    "k-pop": (ARTISTS, ["k-pop"], MAX_ALBUMS_PER_ARTIST),
+    "j-pop": (JPOP_ARTISTS, ["j-pop"], MAX_ALBUMS_OTHER),
+    "k-indie": (KINDIE_ARTISTS, ["k-indie", "indie"], MAX_ALBUMS_OTHER),
+    "k-ballad": (KBALLAD_ARTISTS, ["k-ballad"], MAX_ALBUMS_OTHER),
+}
+
+
+def artist_plan() -> dict[str, tuple[list[str], int]]:
+    """아티스트 → (붙일 장르 목록, 앨범 수). 여러 목록에 있으면 장르는 합치고 앨범 수는 큰 쪽."""
+    plan: dict[str, tuple[list[str], int]] = {}
+    for artists, genres, n_albums in GENRE_GROUPS.values():
+        for name in artists:
+            old_genres, old_n = plan.get(name, ([], 0))
+            plan[name] = (old_genres + [g for g in genres if g not in old_genres], max(old_n, n_albums))
+    return plan
+
+
 # 원곡만 남기기 (리믹스·인스트·다른 언어 버전 등 제외)
 VERSION_PATTERN = re.compile(
     r"\b(?:inst\.?|instrumental|remix|mix|sped ?up|slowed|nightcore|acapella|a cappella|karaoke|"
@@ -59,7 +108,7 @@ def norm(s: str) -> str:
 
 def collect() -> pd.DataFrame:
     rows, missing = [], []
-    for name in ARTISTS:
+    for name, (genres, n_albums) in artist_plan().items():
         artist = rb.find_artist(name, SEED_TRACKS.get(name))
         if artist is None:
             missing.append(name)
@@ -67,7 +116,7 @@ def collect() -> pd.DataFrame:
         albums = [a for a in rb.artist_albums(artist["id"]) if a.get("albumType") not in SKIP_ALBUM_TYPES]
         albums.sort(key=lambda a: a.get("releaseDate") or "", reverse=True)
         n_before = len(rows)
-        for album in albums[:MAX_ALBUMS_PER_ARTIST]:
+        for album in albums[:n_albums]:
             for t in rb.album_tracks(album["id"]):
                 names = [a["name"] for a in t["artists"]]
                 if artist["name"] not in names:           # 피처링으로만 참여한 곡 제외
@@ -77,9 +126,9 @@ def collect() -> pd.DataFrame:
                     "artists": GENRE_SEP.join(names), "album_name": album["name"],
                     "popularity": t.get("popularity") or album.get("popularity") or 0,
                     "duration_ms": t.get("durationMs"), "release_date": album.get("releaseDate"),
-                    "main_artist": artist["name"],
+                    "main_artist": artist["name"], "genre_list": genres,
                 })
-        print(f"  {name:<22} 앨범 {len(albums):>3}개 → 곡 {len(rows) - n_before:>4}개")
+        print(f"  {name:<22} 앨범 {len(albums):>3}개 → 곡 {len(rows) - n_before:>4}개  {','.join(genres)}")
     if missing:
         print("ReccoBeats에서 못 찾은 아티스트:", ", ".join(missing))
     return pd.DataFrame(rows)
@@ -115,7 +164,8 @@ def clean_extra(raw: pd.DataFrame, existing: pd.DataFrame) -> tuple[pd.DataFrame
     log("tempo·길이·speechiness 기준", df)
     df["loudness"] = df["loudness"].clip(lower=LOUDNESS_FLOOR)
 
-    df = df.assign(genres=[[GENRE]] * len(df), explicit=False, source=SOURCE)  # explicit 정보는 API에 없음
+    genres = df["genre_list"] if "genre_list" in df else pd.Series([[GENRE]] * len(df), index=df.index)
+    df = df.assign(genres=genres.map(list), explicit=False, source=SOURCE)  # explicit 정보는 API에 없음
     return df[EXTRA_COLUMNS].reset_index(drop=True), steps
 
 
@@ -132,6 +182,8 @@ def main() -> None:
     year = extra["release_date"].str[:4]
     print(f"저장: {EXTRA_PATH.name} {len(extra):,}곡  "
           f"(2022-11 이후 발매 {(extra['release_date'] >= '2022-11').sum():,}곡, 연도 {year.min()}~{year.max()})")
+    for g in ["k-pop", "j-pop", "k-indie", "k-ballad"]:
+        print(f"  {g:<9} {extra['genres'].map(lambda gs: g in gs).sum():>6,}곡")
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ clean.csv (78,671곡 × 16컬럼)          ← 저장소에 포함
    │        ▲
    │        └ extra_kpop.csv (ReccoBeats 최신 K-pop 3,908곡) → 저장된 모델로 군집만 판정해서 합침
    ▼
-catalog.csv (82,579곡) + models/*      ← git 제외, train.py로 각자 생성
+catalog.csv (86,324곡) + models/*      ← git 제외, train.py로 각자 생성
    │
    ├─ track_lookup.py  예시 곡 찾기: 카탈로그 → ReccoBeats 실시간 → 없으면 안내 → 비슷한 곡
    ▼  (다른 파트) 추천 엔진이 목표 벡터와 가까운 곡을 찾아 플레이리스트 구성
@@ -40,7 +40,7 @@ python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt        # 버전 고정됨 (Python 3.12 기준)
 python -m machine_learning.train       # 모델 생성 (약 10초) → models/, datasets/processed/catalog.csv
-pytest -q                              # 35개 통과하면 OK
+pytest -q                              # ML 파트 테스트 37개 통과하면 OK
 ```
 
 - **`models/`와 `catalog.csv`는 git에 안 올라감** → 받은 뒤 `train` 명령을 꼭 한 번 실행. 시드와 군집 번호를 고정해 둬서 누가 돌려도 같은 결과가 나옴
@@ -70,10 +70,10 @@ k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
 | K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
 | 상황 대표점 3개 (추천 적중률 개선) | ✅ 완료 (5-7) | `machine_learning/train.py` |
 | 예시 곡 찾기 → 비슷한 곡 추천 | ✅ 카탈로그 → ReccoBeats 실시간 → 없으면 안내 (6장) | `machine_learning/track_lookup.py` |
-| 테스트 | ✅ 35개 (정제 15, 피처 10, 모델 5, K-pop 추가 1, 예시 곡 4) | `tests/` |
+| 테스트 | ✅ ML 파트 37개 (정제 15, 피처 10, 모델 5, 곡 추가 3, 예시 곡 4) | `tests/` |
 | 단계 일부만 있을 때 목표값 채우기 | ✅ `fill_target()` 조건부 중앙값 (6장, 12/1) | `machine_learning/features.py` |
 | 모델 평가 수치 | ✅ `train` 실행 시 자동 저장 (실루엣·DB·ARI·외부 검증·상황 적중률) | `models/model_report.json` |
-| ReccoBeats 최신 K-pop 추가 | ✅ **3,908곡** 추가 (2022-11 이후 1,746곡) → catalog 82,579곡 | `machine_learning/reccobeats.py`, `add_kpop.py`, `datasets/processed/extra_kpop.csv` |
+| ReccoBeats 최신 곡 추가 | ✅ **7,653곡**: K-pop 3,908 + J-pop 1,422 + 한국 인디 1,567 + 한국 발라드 1,421 (12/1 장르 보강, 10장 ②) → catalog 86,324곡 | `machine_learning/reccobeats.py`, `add_kpop.py`, `datasets/processed/extra_kpop.csv` |
 | main 반영 | 정제·모델 기본은 PR #1로 반영. 11/29~30 작업(위 개선·K-pop·예시 곡)은 `feature/model-improvements` 브랜치 → **PR 올려 merge 예정** | — |
 | 조현 님 정제 규칙 통합 | ⏳ 위 브랜치 merge 후 따로 진행 (10장 ④) | — |
 
@@ -400,7 +400,7 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 | `datasets/processed/extra_kpop.csv` | 추가곡 (API 다시 안 불러도 되게 저장소에 포함) | ✅ |
 | `datasets/cache/reccobeats/` | API 응답 캐시 | ❌ |
 | `machine_learning/track_lookup.py` | 예시 곡 찾기(`lookup_track`)·비슷한 곡(`similar_to_example`) | ✅ |
-| `tests/` | 테스트 35개 | ✅ |
+| `tests/` | ML 파트 테스트 37개 | ✅ |
 | `datasets/processed/clean.csv`, `clean_steps.json` | 정제 결과, 단계별 곡 수 | ✅ |
 | `datasets/raw/dataset.csv` | Kaggle 원본 | ❌ |
 | `datasets/processed/catalog.csv` | clean + 군집 | ❌ (train으로 생성) |
@@ -419,7 +419,8 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 - chill은 한 군집으로 44%만 모이고, 대표점으로 찾아도 적중률 4% (오디오 특성만으로는 일반 팝과 구별이 어려움)
 - 비슷한 곡 검색에 언어가 섞임 (추천 엔진에서 필터)
 - 데이터셋은 2022년 10월까지 → K-pop 3,908곡을 ReccoBeats로 보완. 추가곡 값은 스포티파이 원본과 완전한 검증 불가 (10장 ②)
-- 추가곡은 K-pop만 → 최신 해외 곡은 여전히 2022년까지
+- 추가곡은 K-pop·J-pop·한국 인디·한국 발라드만 → 최신 해외 팝은 여전히 2022년까지
+- 같은 곡의 한글·영문 제목 버전이 따로 남은 경우가 있음 (예: 자우림 '스물다섯, 스물하나' / 'Twenty-five, twenty-one')
 - Python 3.12가 아니면 고정한 버전이 설치 안 될 수 있음
 
 ---
@@ -467,9 +468,22 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 
 **남은 것**: 배지·"최신곡 포함" 토글(UI). 예시 곡 실시간 조회는 `track_lookup.py`로 완료 (6장)
 
+**장르 보강 (12/1)** — 사람들이 많이 찾는 장르 추가. 같은 스크립트(`add_kpop.py`의 `GENRE_GROUPS`), 같은 정제 기준
+| 장르 | 아티스트 | 곡 | 붙는 genres | 군집 분포 상위 |
+|---|---|---|---|---|
+| J-pop | 34명 (YOASOBI, Kenshi Yonezu, Ado, Vaundy, King Gnu, Mrs. GREEN APPLE, ヨルシカ, back number…) | 1,422 | `j-pop` | 밝고 신나는 댄스 40%, 강렬하고 어두운 38% |
+| 한국 인디 | 31명 (Silica Gel, SE SO NEON, The Black Skirts, ADOY, wave to earth, Lee Seung Yoon, Jaurim, Nell…) | 1,567 | `k-indie`, `indie` | 강렬 31%, 잔잔한 어쿠스틱 29%, 댄스 29% |
+| 한국 발라드 | 27명 (Sung Si Kyung, Park Hyo Shin, Naul, Davichi, MeloMance, SG WANNABE, Kim Kwang Seok, Lee Moon Sae…) | 1,421 | `k-ballad` | **잔잔한 어쿠스틱 62%** |
+
+- 한 아티스트가 여러 목록에 있으면 장르를 모두 붙임 (HYUKOH·Jannabi 등 → `k-pop`, `k-indie`, `indie`)
+- `indie`는 기존 데이터셋 장르 이름과 같아서 추천 엔진의 "인디" 필터에 바로 걸림. **`k-ballad`는 엔진 장르 사전(`recommendation/preferences.py`)의 `"발라드": []`를 `["k-ballad"]`로 바꿔야 걸림** (추천 엔진 담당에게 전달)
+- 이름 주의: 요루시카는 `ヨルシカ`, 이무진 `Lee Mujin`, 김범수 `Kim Bumsoo`로 검색해야 찾음. YB는 2글자라 검색 불가로 제외
+- 아티스트당 최신 앨범 25개(K-pop은 40개). 처음 수집 약 1시간, 캐시가 있으면 수십 초
+- 새 아티스트 전원 대표곡 확인: 아티스트 매칭 오류 없음 (동명이인은 앨범 수 많은 쪽)
+
 ### ③ PR 올리고 main에 merge (지금 할 일)
 - 제목: "모델 개선 + 최신 K-pop 3,908곡 추가 + 예시 곡 찾기(ReccoBeats)", base `main` ← `feature/model-improvements`
-- merge 후 팀원 전부 `pip install -r requirements.txt` → `python -m machine_learning.train` 한 번 실행 (catalog 82,579곡 확인)
+- merge 후 팀원 전부 `pip install -r requirements.txt` → `python -m machine_learning.train` 한 번 실행 (catalog 86,324곡 확인)
 - agent-service가 merge될 때 `requirements.txt` 충돌 → 우리 고정 목록에 `pydantic==<버전>` 한 줄 추가로 해결
 
 ### ④ 조현 님 정제 규칙 통합 (③ 이후, 새 브랜치 → 새 PR)
@@ -515,3 +529,4 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 | 11/30 | 현명준 | ReccoBeats API 검증(원본 일치·2023년 56%), K-pop 3,908곡 추가(reccobeats.py·add_kpop.py), train에 추가곡 합치기, 예시 곡 조회(track_lookup.py), 'NA' 제목 곡 읽기 오류 수정, 테스트 5개 |
 | 11/30 | 현명준 | 최신 main 충돌 확인(없음), 팀 브랜치 점검(추천 엔진과 합쳐 테스트 101개 통과, agent-service와 requirements 충돌), merge 후 조현 님 정제 통합 순서 제안, HANDOFF 갱신 |
 | 12/1 | 현명준 | 통합 브랜치 실제 실행 점검(모델별 비교, 연결 문제 4개 정리 → 10장 ⑥), `fill_target()` 조건부 중앙값 추가(잔잔한 요청 댄스 6/8 → 어쿠스틱 8/8), 테스트 4개 |
+| 12/1 | 현명준 | 장르 보강: J-pop 1,422·한국 인디 1,567·한국 발라드 1,421곡 추가 (`add_kpop.py` 장르 그룹화, 곡별 genres), catalog 86,324곡, 테스트 2개 |
