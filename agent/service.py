@@ -1,24 +1,30 @@
 """
-    AI Agent의 전체 실행 흐름을 관리한다.
+AI Agent의 전체 실행 흐름을 관리한다.
 
-    - 사용자 의도 분석
-    - 이전 대화 및 추천 프로필 활용
-    - 추천 목표 프로필 생성
-    - Custom Tool 및 Function Calling
-    - 검색 기능 연동
-    - 개인화된 추천 이유 생성
-    - 최종 응답 생성
-    - 프론트엔드에 실행 결과 전달
+- 사용자 의도 분석
+- 이전 대화 및 추천 프로필 활용
+- 기본 추천곡 수 설정 연동
+- 감정 기반 대화 및 추가 질문
+- 추천 목표 프로필 생성
+- Custom Tool 및 Function Calling
+- 검색 기능 연동
+- 개인화된 추천 이유 생성
+- 최종 응답 생성
+- 프론트엔드에 실행 결과 전달
 """
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, asdict
 
 from agent.config import client, OPENAI_MODEL
 from agent.intent_analyzer import analyze_intent
 from agent.profile_builder import RecommendationProfile, build_profile
 from agent.tools import RECOMMENDATION_TOOLS, process_tool_calls
 from agent.search import search_music
-from agent.prompts import FINAL_RESPONSE_PROMPT
+from agent.prompts import (
+    FINAL_RESPONSE_PROMPT,
+    CLARIFICATION_PROMPT
+)
 from agent.reason_generator import generate_reasons
 
 
@@ -56,6 +62,9 @@ def run_agent(
     if not text:
         raise ValueError("사용자 입력이 없습니다.")
 
+    # 기본 추천곡 수 범위 제한
+    length = max(5, min(40, length))
+
     # 기존 사용자 상태 초기화
     liked = set() if liked is None else liked.copy()
     disliked = set() if disliked is None else disliked.copy()
@@ -67,11 +76,12 @@ def run_agent(
     tool_calls = []
     tool_name = None
 
-    # 이전 대화 및 추천 프로필 기반 사용자 의도 분석
+    # 이전 대화, 추천 프로필 및 기본 곡 수 기반 의도 분석
     analysis = analyze_intent(
         user_input=text,
         previous_response_id=response_id,
-        previous_profile=profile
+        previous_profile=profile,
+        default_length=length
     )
 
     # 의도 유형에 따른 기능 분기
@@ -87,6 +97,43 @@ def run_agent(
         )
 
         tool_name = analysis.intent
+
+    elif analysis.intent == "clarify":
+
+        # 추가 질문에 필요한 사용자 상태
+        clarification_data = {
+            "user_input": text,
+            "default_length": length,
+            "previous_profile": (
+                asdict(profile)
+                if profile is not None
+                else None
+            ),
+            "analysis": analysis.model_dump()
+        }
+
+        # 감정 기반 대화 및 추가 질문 생성
+        clarification_response = client.responses.create(
+            model=OPENAI_MODEL,
+            previous_response_id=response_id,
+            instructions=CLARIFICATION_PROMPT,
+            input=json.dumps(
+                clarification_data,
+                ensure_ascii=False,
+                allow_nan=False
+            )
+        )
+
+        result_text = clarification_response.output_text
+
+        if not result_text or not result_text.strip():
+            raise ValueError("추가 질문 생성 결과가 없습니다.")
+
+        # 다음 사용자 답변과 연결
+        result_response_id = clarification_response.id
+
+        # 기존 추천 프로필 유지
+        # 실제 추천 엔진은 호출하지 않음
 
     elif analysis.intent == "analyze_track":
 
@@ -109,10 +156,12 @@ def run_agent(
 
     else:
 
-        # 정의되지 않은 의도 유형
+        # 음악과 관련 없는 요청
         result_text = (
-            "원하는 음악 찾지 못했습니다. "
-            "조금 더 구체적으로 알려주세요."
+            "저는 기분이나 상황에 어울리는 음악을 "
+            "찾아드리는 AI 음악 큐레이터예요. "
+            "지금 기분이나 듣고 싶은 음악을 알려주시면 "
+            "어울리는 곡을 찾아드릴게요! 🎧"
         )
 
     # Custom Tool 및 Function Calling
@@ -149,7 +198,7 @@ def run_agent(
         if not tool_outputs:
             raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
 
-        # 추천 결과 기반 개인화 추천 이유 생성
+        # 추천 결과 기반 개인화된 추천 이유 생성
         if tool_name in (
             "recommend_playlist",
             "find_similar_tracks"
@@ -172,7 +221,6 @@ def run_agent(
                 tool_outputs=tool_outputs
             )
 
-            # 전체 추천 이유 및 응답 ID
             result_text = reasons["summary"]
             result_response_id = reasons["response_id"]
 
