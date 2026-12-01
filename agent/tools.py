@@ -1,4 +1,3 @@
-
 import json
 
 from agent.profile_builder import RecommendationProfile
@@ -63,6 +62,35 @@ RECOMMENDATION_TOOLS = [
 ]
 
 
+def resolve_recommendation_levels(
+    profile: RecommendationProfile
+) -> dict[str, str]:
+    """상황별 참고 프로필과 사용자 음악 조건을 결합한다."""
+
+    # 기존 사용자 조건 복사
+    user_levels = profile.levels.copy()
+
+    # 상황별 참고 프로필이 없으면 기존 조건 사용
+    if profile.reference_situation is None:
+        return user_levels
+
+    # B파트에 구현된 상황별 단계 변환 기능 활용
+    from recommendation.safe import _situation_levels
+
+    situation_profiles = _situation_levels()
+
+    situation_levels = situation_profiles.get(
+        profile.reference_situation,
+        {},
+    )
+
+    # 상황별 기본 조건보다 사용자 조건을 우선 적용
+    return {
+        **situation_levels,
+        **user_levels,
+    }
+
+
 def recommend_playlist(
     profile: RecommendationProfile
 ) -> dict:
@@ -72,8 +100,11 @@ def recommend_playlist(
         recommend_playlist as engine_recommend_playlist
     )
 
+    # 상황별 참고 프로필과 사용자 조건 결합
+    final_levels = resolve_recommendation_levels(profile)
+
     return engine_recommend_playlist(
-        levels=profile.levels,
+        levels=final_levels,
         n=profile.length,
         flow=profile.flow,
         by=profile.by,
