@@ -141,18 +141,33 @@ def recommend_playlist(
     # 싫어요 우선 적용
     liked -= disliked
 
-    # 좋아요 곡에도 Explicit 제외 조건 적용
-    if liked and not profile.allow_explicit:
+    # 좋아요 곡에도 현재 추천 조건 적용
+    if liked:
+        from recommendation.profile import build_target_profile
+
         catalog = get_catalog()
 
-        allowed_ids = set(
-            catalog.loc[
-                ~catalog["explicit"].astype(bool),
-                "track_id"
-            ]
-        )
+        liked_tracks = catalog[
+            catalog["track_id"].isin(liked)
+        ].copy()
 
-        liked &= allowed_ids
+        # 선정성 제외 조건 적용
+        if not profile.allow_explicit:
+            liked_tracks = liked_tracks[
+                ~liked_tracks["explicit"].astype(bool)
+            ]
+
+        # 현재 음악 특성 조건 적용
+        if final_levels:
+            target_profile = build_target_profile(final_levels)
+
+            for feature, (low, high) in target_profile["ranges"].items():
+                liked_tracks = liked_tracks[
+                    liked_tracks[feature].between(low, high)
+                ]
+
+        # 현재 조건을 만족하는 좋아요 곡만 고정
+        liked &= set(liked_tracks["track_id"])
 
     # 기존 추천곡 제외 (좋아요한 곡은 유지)
     excluded = (set(exclude_ids or ()) - liked) | disliked
