@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 from machine_learning.data import load_catalog
-from machine_learning.features import FEATURES, level_to_value, level_range
+from machine_learning.features import FEATURES, fill_target, level_to_value, level_range
 
 
 @lru_cache(maxsize=1)
@@ -19,7 +19,12 @@ def build_target_profile(levels: dict) -> dict:
       target: 피처 8개 전부의 목표값 (scale()에 바로 넣을 수 있음)
       ranges: 단계가 주어진 피처의 (하한, 상한) - 후보곡 필터링용
     """
-    target = dict(_catalog_medians())   # 기본값으로 시작
+    # 단계가 없는 피처는 주어진 단계에 맞는 곡들의 중앙값으로 채움 (A파트 fill_target)
+    # 예: energy=low만 오면 acousticness·loudness도 잔잔한 곡 쪽으로 (전체 중앙값이면 평범한 팝이 목표가 됨)
+    unknown = [f for f in levels if f not in FEATURES]
+    if unknown:
+        raise ValueError(f"알 수 없는 피처: {unknown[0]}")
+    target = fill_target(levels)
     ranges = {}
 
     for feature, level in levels.items():

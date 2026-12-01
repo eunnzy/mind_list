@@ -17,6 +17,7 @@ from recommendation.filtering import filter_candidates
 from recommendation.playlist import (
     FLOWS, TRACK_COLUMNS, _primary_artist, _title_key, arrange_flow,
 )
+from recommendation.preferences import ARTIST_BONUS, apply_genre_filters, find_artist_tracks
 from recommendation.profile import build_target_profile
 from recommendation.scoring import score_candidates
 
@@ -98,6 +99,9 @@ def recommend_with_feedback(
     exclude_ids=(),
     variety: float = 0.0,
     seed=None,
+    preferred_genres=(),
+    excluded_genres=(),
+    preferred_artists=(),
 ) -> dict:
     """
     playlist.recommend_playlist 와 같은 입력 + 피드백.
@@ -106,8 +110,10 @@ def recommend_with_feedback(
     exclude_ids : 결과에서 빼는 곡 (👎, 이미 보여 준 곡). liked_ids 와 겹치면 제외가 우선
     variety     : 0 이면 매번 같은 결과, 0.2~0.5 정도면 상위 곡들 안에서 조금씩 다른 결과 (0~1)
     seed        : variety 가 있을 때 결과를 고정하고 싶으면 정수 (시연/테스트용)
+    preferred_genres / excluded_genres : 선호/제외 장르 (영어·한글 이름. 곡의 장르가 하나라도 맞으면 통과)
+    preferred_artists : 선호 아티스트. 그 곡들을 후보에 넣고 점수를 조금 올림 (아티스트당 최대 곡 수 제한은 유지)
 
-    반환: playlist.recommend_playlist 와 같은 dict + liked_ids(실제로 남긴 곡), warnings
+    반환: playlist.recommend_playlist 와 같은 dict + liked_ids(실제로 남긴 곡), preferences(적용된 장르/아티스트), warnings
     """
     if flow not in FLOWS:
         raise ValueError(f"flow는 {FLOWS} 중 하나여야 합니다")
@@ -132,17 +138,40 @@ def recommend_with_feedback(
         warnings.append(f"고정 곡이 {len(liked)}곡이라 앞의 {n}곡만 남겼습니다")
         liked = liked[:n]
 
-    # [2단계] 후보 필터링 (제외할 곡이 많아도 후보가 모자라지 않게 넉넉히 확보)
+    # [2단계] 선호/제외 장르로 카탈로그를 먼저 좁힌 뒤, 단계 조건으로 후보를 뽑는다
+    #         (제외할 곡이 많아도 후보가 모자라지 않게 넉넉히 확보)
     profile = build_target_profile(levels)
+    pool_cat, applied, pref_warnings = apply_genre_filters(cat, preferred_genres, excluded_genres)
+    warnings += pref_warnings
+    if pool_cat.empty:
+        raise NoCandidatesError("선호/제외 장르에 맞는 곡이 없습니다")
     candidates = filter_candidates(
         profile["ranges"],
         min_popularity=min_popularity,
         allow_explicit=allow_explicit,
         min_candidates=max(100, n * 10) + len(exclude) + len(liked),
-        catalog=cat,
+        catalog=pool_cat,
     )
+
+    # 선호 아티스트 곡은 후보에 추가한다 (장르 제한은 받지 않되 제외 장르·선정성·인기도는 지킨다)
+    artist_idx, found_artists, missing_artists = set(), [], []
+    if preferred_artists:
+        artist_rows, found_artists, missing_artists = find_artist_tracks(cat, preferred_artists)
+        if missing_artists:
+            warnings.append(f"카탈로그에서 찾지 못한 선호 아티스트는 무시했습니다: {missing_artists}")
+        artist_rows, _, _ = apply_genre_filters(artist_rows, [], excluded_genres)
+        artist_rows = artist_rows[artist_rows["popularity"] >= min_popularity]
+        if not allow_explicit:
+            artist_rows = artist_rows[~artist_rows["explicit"].astype(bool)]
+        artist_idx = set(artist_rows.index)
+        candidates = pd.concat([candidates, artist_rows[~artist_rows.index.isin(candidates.index)]])
+
     candidates = candidates[~candidates["track_id"].isin(exclude | set(liked))]
-    ranked = _shake(score_candidates(candidates, profile, popularity_weight=popularity_weight), n, variety, seed)
+    ranked = score_candidates(candidates, profile, popularity_weight=popularity_weight)
+    if artist_idx:       # 분위기 점수가 우선이고, 선호 아티스트는 조금 위로 올리는 정도
+        ranked.loc[ranked.index.isin(artist_idx), "score"] += ARTIST_BONUS
+        ranked = ranked.sort_values("score", ascending=False)
+    ranked = _shake(ranked, n, variety, seed)
 
     # [3단계] 고정한 곡을 먼저 넣고, 남은 자리를 다양성 규칙으로 채움
     seen, artist_count = set(), {}
@@ -166,6 +195,7 @@ def recommend_with_feedback(
         "count": len(final),
         "tracks": _to_records(final),
         "liked_ids": liked,
+        "preferences": {**applied, "artists": found_artists, "missing_artists": missing_artists},
         "warnings": warnings,
     }
 
@@ -182,6 +212,8 @@ def replace_track(
     allow_explicit: bool = True,
     max_per_artist: int = 2,
     popularity_weight: float = 0.2,
+    preferred_genres=(),
+    excluded_genres=(),
 ) -> dict:
     """
     현재 플레이리스트에서 곡 하나만 다른 곡으로 바꿉니다. 나머지 곡과 순서는 그대로입니다.
@@ -189,6 +221,7 @@ def replace_track(
     current_ids : 현재 플레이리스트의 track_id 목록 (재생 순서대로)
     replace_id  : 바꿀 곡의 track_id (current_ids 안에 있어야 함)
     exclude_ids : 새 곡으로 나오면 안 되는 곡 (이전에 👎 한 곡 등)
+    preferred_genres / excluded_genres : 원래 플레이리스트의 장르 조건 (새 곡도 같은 조건을 지킴)
 
     새 곡은 목표(levels)와 가까운 상위 곡들 중에서, 빠지는 곡과 에너지·밝기가 가장 비슷한 곡입니다.
     (현재 곡들, 제외 곡, 같은 곡의 다른 버전, 아티스트 제한에 걸리는 곡은 후보에서 뺌)
@@ -220,12 +253,15 @@ def replace_track(
         artist_count[a] = artist_count.get(a, 0) + 1
 
     profile = build_target_profile(levels)
+    pool_cat, _, _ = apply_genre_filters(cat, preferred_genres, excluded_genres)
+    if pool_cat.empty:
+        raise NoCandidatesError("선호/제외 장르에 맞는 곡이 없습니다")
     candidates = filter_candidates(
         profile["ranges"],
         min_popularity=min_popularity,
         allow_explicit=allow_explicit,
         min_candidates=max(300, REPLACE_POOL + len(blocked)),
-        catalog=cat,
+        catalog=pool_cat,
     )
     candidates = candidates[~candidates["track_id"].isin(blocked)]
     ok = [

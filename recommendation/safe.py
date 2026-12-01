@@ -16,15 +16,17 @@ from functools import lru_cache
 from machine_learning.features import (
     FEATURES, LEVELS, MODELS_DIR, load_feature_levels,
 )
+from recommendation import feedback
 from recommendation.playlist import FLOWS
-from recommendation.playlist import recommend_playlist as _raw_recommend
 from recommendation.tools import analyze_track as _raw_analyze
 from recommendation.tools import find_similar_tracks as _raw_similar
 
 log = logging.getLogger("recommendation")
 
-MAX_N = 30           # 플레이리스트 최대 곡 수
+MAX_N = 40           # 플레이리스트 최대 곡 수 (프론트 슬라이더 5~40 과 맞춤)
 MAX_SIMILAR_N = 20   # 유사곡 최대 곡 수
+MAX_IDS = 500        # exclude_ids / liked_ids / current_ids 최대 길이
+MAX_NAMES = 20       # 선호/제외 장르, 선호 아티스트 최대 개수
 SITUATIONS = ("sleep", "study", "party", "chill")
 # 사용자가 직접 목표로 줄 수 있는 특성 (스키마에 노출)
 TARGET_FEATURES = ["energy", "valence", "danceability", "acousticness", "instrumentalness", "tempo"]
@@ -65,6 +67,10 @@ def _safe(fn):
             return fn(*args, **kwargs)
         except ToolError as e:
             return error(e.code, e.message)
+        except feedback.NoCandidatesError as e:
+            return error("NO_CANDIDATES", str(e))
+        except feedback.TrackNotFoundError as e:
+            return error("TRACK_NOT_FOUND", str(e))
         except FileNotFoundError as e:   # catalog.csv / scaler / nn_index / feature_levels 등
             return error("CATALOG_MISSING",
                          f"필요한 데이터 파일이 없습니다: {e} (먼저 python -m machine_learning.train 실행)")
@@ -134,6 +140,55 @@ def resolve_situation(value):
     return k
 
 
+def clean_ids(name: str, value) -> list:
+    '''track_id 목록을 문자열 리스트로 정리합니다. None 은 빈 목록, 문자열 하나는 목록 하나로 봅니다.'''
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple, set)):
+        raise ToolError("BAD_ARGUMENT", f"{name} 는 track_id 문자열 목록이어야 합니다")
+    out = []
+    for v in value:
+        if not isinstance(v, str) or not v.strip():
+            raise ToolError("BAD_ARGUMENT", f"{name} 에는 비어 있지 않은 track_id 문자열만 넣을 수 있습니다: {v!r}")
+        out.append(v.strip())
+    if len(out) > MAX_IDS:
+        raise ToolError("BAD_ARGUMENT", f"{name} 는 최대 {MAX_IDS}개까지 넣을 수 있습니다")
+    return list(dict.fromkeys(out))
+
+
+def _resolve_levels(levels, situation):
+    '''levels 와 situation 을 합쳐 (표준 상황, 최종 단계 dict) 를 반환합니다. 직접 준 단계가 우선이고, 둘 다 없으면 빈 dict 입니다.'''
+    sit = resolve_situation(situation)
+    given = clean_levels(levels)
+    return sit, {**(_situation_levels()[sit] if sit else {}), **given}
+
+
+def clean_names(name: str, value) -> list:
+    '''장르/아티스트 이름 목록을 문자열 리스트로 정리합니다. None/빈 값은 빈 목록, 문자열 하나는 목록 하나로 봅니다.'''
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple, set)):
+        raise ToolError("BAD_ARGUMENT", f"{name} 는 문자열 목록이어야 합니다")
+    out = [str(v).strip() for v in value if v is not None and str(v).strip()]
+    if len(out) > MAX_NAMES:
+        raise ToolError("BAD_ARGUMENT", f"{name} 는 최대 {MAX_NAMES}개까지 넣을 수 있습니다")
+    return list(dict.fromkeys(out))
+
+
+def _check_flow(flow, by):
+    flow = str(flow or "keep").strip().lower()
+    if flow not in FLOWS:
+        raise ToolError("BAD_ARGUMENT", f"flow 는 {list(FLOWS)} 중 하나여야 합니다: {flow!r}")
+    by = str(by or "energy").strip().lower()
+    if by not in FEATURES:
+        raise ToolError("BAD_ARGUMENT", f"by 는 {FEATURES} 중 하나여야 합니다: {by!r}")
+    return flow, by
+
+
 def _nearest_level(bands: dict, value: float) -> str:
     '''값이 들어가는 단계 구간을 찾고, 없으면 단계 대표값이 가장 가까운 단계를 고릅니다.'''
     for level in LEVELS:
@@ -158,32 +213,71 @@ def _situation_levels() -> dict:
 # 3) 툴 3종 (안전 버전)  -- C팀이 가져다 쓰는 이름
 @_safe
 def recommend_playlist(levels=None, situation=None, n=10, flow="keep", by="energy",
-                       exclude_explicit=False, min_popularity=0, max_per_artist=2) -> dict:
-    '''목표 단계(levels) 또는 상황(situation)으로 플레이리스트를 만듭니다. 실패해도 예외 대신 오류 dict 를 반환합니다.'''
+                       exclude_explicit=False, min_popularity=0, max_per_artist=2,
+                       liked_ids=None, exclude_ids=None, variety=0.0, seed=None,
+                       preferred_genres=None, excluded_genres=None, preferred_artists=None) -> dict:
+    '''
+    목표 단계(levels) 또는 상황(situation)으로 플레이리스트를 만듭니다. 실패해도 예외 대신 오류 dict 를 반환합니다.
+    다시 추천: 이미 보여 준 곡/👎 곡은 exclude_ids, 👍 곡은 liked_ids 로 넘기면 됩니다.
+    variety(0~1)를 주면 상위 곡들 안에서 조금씩 다른 결과가 나오고, seed 로 고정할 수 있습니다.
+    preferred_genres / excluded_genres 는 선호·제외 장르(영어/한글), preferred_artists 는 선호 아티스트입니다.
+    levels/situation 이 모두 없어도 되며, 그러면 평균적인 분위기의 인기곡을 추천하고 경고를 남깁니다.
+    '''
     warnings = []
-    sit = resolve_situation(situation)
-    given = clean_levels(levels)
-    if not given and not sit:
-        raise ToolError("BAD_ARGUMENT", "levels 또는 situation 중 하나는 필요합니다")
-    final = {**(_situation_levels()[sit] if sit else {}), **given}   # 직접 준 단계가 우선
-
-    flow = str(flow or "keep").strip().lower()
-    if flow not in FLOWS:
-        raise ToolError("BAD_ARGUMENT", f"flow 는 {list(FLOWS)} 중 하나여야 합니다: {flow!r}")
-    by = str(by or "energy").strip().lower()
-    if by not in FEATURES:
-        raise ToolError("BAD_ARGUMENT", f"by 는 {FEATURES} 중 하나여야 합니다: {by!r}")
+    sit, final = _resolve_levels(levels, situation)
+    flow, by = _check_flow(flow, by)
+    liked = clean_ids("liked_ids", liked_ids)
+    exclude = clean_ids("exclude_ids", exclude_ids)
+    genres = clean_names("preferred_genres", preferred_genres)
+    not_genres = clean_names("excluded_genres", excluded_genres)
+    artists = clean_names("preferred_artists", preferred_artists)
+    if not final and not genres and not artists:
+        warnings.append("목표 조건이 없어 평균적인 분위기의 곡을 추천합니다")
 
     n = _to_int("n", n, 10, 1, MAX_N, warnings)
     min_popularity = _to_int("min_popularity", min_popularity, 0, 0, 100, warnings)
     max_per_artist = _to_int("max_per_artist", max_per_artist, 2, 1, 5, warnings)
+    try:
+        variety = min(1.0, max(0.0, float(variety or 0.0)))
+        seed = None if seed is None else int(seed)
+    except (TypeError, ValueError):
+        raise ToolError("BAD_ARGUMENT", "variety 는 0~1 숫자, seed 는 정수여야 합니다") from None
 
-    result = _raw_recommend(final, n=n, flow=flow, by=by, min_popularity=min_popularity,
-                            allow_explicit=not exclude_explicit, max_per_artist=max_per_artist)
+    result = feedback.recommend_with_feedback(
+        final, n=n, flow=flow, by=by, min_popularity=min_popularity,
+        allow_explicit=not exclude_explicit, max_per_artist=max_per_artist,
+        liked_ids=liked, exclude_ids=exclude, variety=variety, seed=seed,
+        preferred_genres=genres, excluded_genres=not_genres, preferred_artists=artists)
     if result["count"] == 0:
         raise ToolError("NO_CANDIDATES", "조건에 맞는 곡이 없습니다. 조건을 줄여 보세요")
-    if result["count"] < n:
-        warnings.append(f"후보가 부족해 {result['count']}곡만 추천합니다")
+    warnings += result.pop("warnings")
+    return {"ok": True, "situation": sit, **result, "warnings": warnings}
+
+
+@_safe
+def replace_track(current_ids, replace_id, levels=None, situation=None, exclude_ids=None,
+                  exclude_explicit=False, min_popularity=0, max_per_artist=2,
+                  preferred_genres=None, excluded_genres=None) -> dict:
+    '''
+    플레이리스트에서 곡 하나(replace_id)만 다른 곡으로 바꿉니다. 나머지 곡과 순서는 그대로입니다. (👎)
+    current_ids 는 현재 플레이리스트의 track_id 를 재생 순서대로 넘깁니다.
+    '''
+    warnings = []
+    sit, final = _resolve_levels(levels, situation)
+    current = clean_ids("current_ids", current_ids)
+    if not current:
+        raise ToolError("BAD_ARGUMENT", "current_ids 는 비어 있을 수 없습니다")
+    if not isinstance(replace_id, str) or not replace_id.strip():
+        raise ToolError("BAD_ARGUMENT", "replace_id 는 비어 있지 않은 track_id 문자열이어야 합니다")
+    min_popularity = _to_int("min_popularity", min_popularity, 0, 0, 100, warnings)
+    max_per_artist = _to_int("max_per_artist", max_per_artist, 2, 1, 5, warnings)
+
+    result = feedback.replace_track(
+        final, current, replace_id.strip(), exclude_ids=clean_ids("exclude_ids", exclude_ids),
+        min_popularity=min_popularity, allow_explicit=not exclude_explicit, max_per_artist=max_per_artist,
+        preferred_genres=clean_names("preferred_genres", preferred_genres),
+        excluded_genres=clean_names("excluded_genres", excluded_genres))
+    warnings += result.pop("warnings")
     return {"ok": True, "situation": sit, **result, "warnings": warnings}
 
 
@@ -236,8 +330,42 @@ TOOL_SCHEMAS = [
                 "flow": {"type": "string", "enum": list(FLOWS),
                          "description": "keep 점수순 / up 점점 고조 / down 점점 차분 / arc 올라갔다 내려옴"},
                 "exclude_explicit": {"type": "boolean", "description": "선정적/욕설 표시 곡 제외"},
+                "exclude_ids": {"type": "array", "items": {"type": "string"},
+                                "description": ("다시 추천할 때 빼야 할 곡의 track_id. "
+                                                "사용자가 '다시 추천', '다른 곡'이라고 하면 이전에 보여 준 곡 전부와 싫다고 한 곡을 넣는다")},
+                "liked_ids": {"type": "array", "items": {"type": "string"},
+                              "description": "그대로 남겨 달라고 한(좋다고 한) 곡의 track_id"},
+                "preferred_genres": {"type": "array", "items": {"type": "string"},
+                                     "description": "선호 장르 (예: k-pop, rock, 재즈). 하나라도 맞는 곡만 추천"},
+                "excluded_genres": {"type": "array", "items": {"type": "string"},
+                                    "description": "빼고 싶은 장르"},
+                "preferred_artists": {"type": "array", "items": {"type": "string"},
+                                      "description": "선호 아티스트 (분위기가 맞으면 우선 추천)"},
             },
             "required": [],
+        },
+    },
+    {
+        "type": "function",
+        "name": "replace_track",
+        "description": "플레이리스트에서 곡 하나만 다른 곡으로 바꾼다. 나머지 곡과 순서는 그대로다.",
+        "strict": False,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "current_ids": {"type": "array", "items": {"type": "string"},
+                                "description": "현재 플레이리스트의 track_id (재생 순서대로)"},
+                "replace_id": {"type": "string", "description": "바꿀 곡의 track_id"},
+                "situation": {"type": "string", "enum": list(SITUATIONS), "description": "원래 플레이리스트의 상황"},
+                "levels": {
+                    "type": "object",
+                    "description": "원래 플레이리스트의 목표 단계",
+                    "properties": {f: _LEVEL_PROP for f in TARGET_FEATURES},
+                },
+                "exclude_ids": {"type": "array", "items": {"type": "string"},
+                                "description": "새 곡으로 나오면 안 되는 곡(이전에 싫다고 한 곡 등)"},
+            },
+            "required": ["current_ids", "replace_id"],
         },
     },
     {
@@ -273,6 +401,7 @@ TOOL_SCHEMAS = [
 
 TOOL_FUNCTIONS = {
     "recommend_playlist": recommend_playlist,
+    "replace_track": replace_track,
     "find_similar_tracks": find_similar_tracks,
     "analyze_track": analyze_track,
 }

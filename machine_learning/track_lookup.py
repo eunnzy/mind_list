@@ -29,6 +29,7 @@ from machine_learning.features import FEATURES, scale
 from machine_learning.train import CLUSTER_NAMES, KMEANS_PATH, NN_PATH
 
 MAX_CANDIDATES = 5
+LIVE_MAX_ARTISTS = 5   # 동명이인 아티스트 비교 인원 (실시간 응답 속도용)
 OUT_COLUMNS = ["track_id", "track_name", "artists", "genres", "popularity", "cluster_id", "cluster_name",
                "source", *FEATURES]
 
@@ -97,7 +98,7 @@ def _from_reccobeats(title: str, artist: str | None) -> list[dict]:
                      "popularity": t.get("popularity") or 0})
     if not hits and artist and len(artist.strip()) >= 3:
         # 'Golden'처럼 흔한 제목은 검색 50건 안에 없을 수 있음 → 아티스트 곡 목록에서 다시 찾기
-        found = rb.find_artist(artist.strip())
+        found = rb.find_artist(artist.strip(), max_candidates=LIVE_MAX_ARTISTS)
         for t in rb.paged(f"artist/{found['id']}/track", max_pages=4) if found else []:
             if norm(base_title(t["trackTitle"])) == want:
                 hits.append({"track_id": rb.spotify_id(t), "track_name": t["trackTitle"],

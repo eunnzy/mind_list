@@ -40,7 +40,7 @@ python -m venv .venv
 .venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt        # 버전 고정됨 (Python 3.12 기준)
 python -m machine_learning.train       # 모델 생성 (약 10초) → models/, datasets/processed/catalog.csv
-pytest -q                              # 31개 통과하면 OK
+pytest -q                              # 35개 통과하면 OK
 ```
 
 - **`models/`와 `catalog.csv`는 git에 안 올라감** → 받은 뒤 `train` 명령을 꼭 한 번 실행. 시드와 군집 번호를 고정해 둬서 누가 돌려도 같은 결과가 나옴
@@ -70,7 +70,8 @@ k=6  실루엣 0.2106  DB 1.3868  ARI 0.9975
 | K-means · 최근접 이웃 · 상황 프로필 · catalog | ✅ 완료 | `machine_learning/train.py` |
 | 상황 대표점 3개 (추천 적중률 개선) | ✅ 완료 (5-7) | `machine_learning/train.py` |
 | 예시 곡 찾기 → 비슷한 곡 추천 | ✅ 카탈로그 → ReccoBeats 실시간 → 없으면 안내 (6장) | `machine_learning/track_lookup.py` |
-| 테스트 | ✅ 31개 (정제 15, 피처 6, 모델 5, K-pop 추가 1, 예시 곡 4) | `tests/` |
+| 테스트 | ✅ 35개 (정제 15, 피처 10, 모델 5, K-pop 추가 1, 예시 곡 4) | `tests/` |
+| 단계 일부만 있을 때 목표값 채우기 | ✅ `fill_target()` 조건부 중앙값 (6장, 12/1) | `machine_learning/features.py` |
 | 모델 평가 수치 | ✅ `train` 실행 시 자동 저장 (실루엣·DB·ARI·외부 검증·상황 적중률) | `models/model_report.json` |
 | ReccoBeats 최신 K-pop 추가 | ✅ **3,908곡** 추가 (2022-11 이후 1,746곡) → catalog 82,579곡 | `machine_learning/reccobeats.py`, `add_kpop.py`, `datasets/processed/extra_kpop.csv` |
 | main 반영 | 정제·모델 기본은 PR #1로 반영. 11/29~30 작업(위 개선·K-pop·예시 곡)은 `feature/model-improvements` 브랜치 → **PR 올려 merge 예정** | — |
@@ -341,6 +342,29 @@ rows = retrieve(X, np.arange(len(cat)), protos, np.array([q["share"] for q in p]
 cat.iloc[rows]
 ```
 
+### 단계가 일부만 있을 때 목표값 채우기 — `fill_target()` (12/1 추가)
+AI는 사용자가 말한 피처만 단계를 고른다 ("잔잔한 노래" → `{"energy": "low"}` 하나). 나머지 7개를 **전체 곡 중앙값**으로 채우면 목표가 "에너지만 낮은 평범한 팝"(acousticness 0.18, loudness -7dB)이 돼서 댄스곡이 섞여 나온다.
+`fill_target()`은 나머지를 **주어진 단계에 맞는 곡들의 중앙값**으로 채운다 (잔잔한 곡들은 실제로 acousticness↑·loudness↓).
+```python
+from machine_learning.features import fill_target
+fill_target({"energy": "low"})
+# {'danceability': 0.58, 'energy': 0.43, 'valence': 0.40, 'acousticness': 0.57,
+#  'instrumentalness': 0.0, 'speechiness': 0.04, 'tempo': 117.0, 'loudness': -9.8}
+```
+- 준 단계는 `level_to_value()` 값 그대로, 단계 없으면 전체 중앙값, `None` 값은 무시, `slow`/`fast` 별칭 지원
+- 조건을 동시에 만족하는 곡이 300곡 미만이면(예: energy very_high + acousticness very_high) 주어진 피처 기준 가장 가까운 300곡의 중앙값으로 대신
+- 기준 곡은 `clean.csv`(scaler·단계값과 같은 기준), 처음 한 번 약 0.1초 이후 수 ms
+- **추천 엔진 적용**: `recommendation/profile.py`의 `build_target_profile()`에서 `target = dict(_catalog_medians())` → `target = fill_target(levels)` 한 줄 (10장 ⑥)
+
+추천 엔진(통합 브랜치)으로 같은 단계를 넣어 비교한 결과 (8곡):
+
+| 단계 | 지금 (전체 중앙값) | `fill_target` |
+|---|---|---|
+| energy low ("잔잔한") | 밝고 신나는 댄스 6, 잔잔한 어쿠스틱 2 (Die For You, Lose Control…) | **잔잔한 어쿠스틱 8** |
+| instrumentalness very_high ("가사 없는") | 비트 있는 연주곡 8 | **고요한 연주곡 7** (Nuvole Bianche, Novo Amor…) |
+| tempo low + valence low ("느리고 어두운") | 강렬하고 어두운 7 (Good For You, Bleeding Love…) | **잔잔한 어쿠스틱 8** |
+| energy very_high + valence high ("신나는") | 밝고 신나는 댄스 7 | 밝고 신나는 댄스 4, 강렬하고 어두운 4 (팝펑크·록 쪽) → 개선 없음, 파티는 상황 프로필(`situation="party"`)이 더 적합
+
 ### 예시 곡으로 추천 ("○○ 같은 곡") — `track_lookup.py`
 ```python
 from machine_learning.track_lookup import lookup_track, similar_to_example
@@ -376,7 +400,7 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 | `datasets/processed/extra_kpop.csv` | 추가곡 (API 다시 안 불러도 되게 저장소에 포함) | ✅ |
 | `datasets/cache/reccobeats/` | API 응답 캐시 | ❌ |
 | `machine_learning/track_lookup.py` | 예시 곡 찾기(`lookup_track`)·비슷한 곡(`similar_to_example`) | ✅ |
-| `tests/` | 테스트 31개 | ✅ |
+| `tests/` | 테스트 35개 | ✅ |
 | `datasets/processed/clean.csv`, `clean_steps.json` | 정제 결과, 단계별 곡 수 | ✅ |
 | `datasets/raw/dataset.csv` | Kaggle 원본 | ❌ |
 | `datasets/processed/catalog.csv` | clean + 군집 | ❌ (train으로 생성) |
@@ -457,6 +481,15 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 - 지금 PR #3의 `recommendation/tools.py` `find_track()`은 카탈로그 안에서만 찾고 없으면 `None` → 데이터셋에 없는 곡은 추천 불가
 - `machine_learning.track_lookup.lookup_track(title, artist)`을 쓰면 ReccoBeats까지 찾고, 못 찾으면 화면에 보여 줄 `message`를 돌려줌 (6장)
 - 곡명·가수는 스포티파이 표기(영문)여야 찾음 → AI 파트가 "밤편지 / 아이유"를 "Through the Night / IU"로 바꿔 넘기는 방식 협의 필요
+- 12/1 통합 브랜치 확인: gpt-5.5는 "밤편지 같은 곡"을 `find_similar_tracks`로 잘 보내지만 `{"track_name": "밤편지", "artist": "아이유"}` 한글로 넘겨서 0곡 → 영문 표기 변환 필요 (영문으로 넣으면 카탈로그에서 바로 찾음)
+
+### ⑥ 통합 앱 테스트에서 찾은 연결 문제 (12/1, 다른 파트에 전달)
+| 문제 | 원인 | 고칠 곳 |
+|---|---|---|
+| "잔잔한" 요청에 댄스곡 섞임 | AI가 energy만 주고 엔진이 나머지를 전체 중앙값으로 채움 | `recommendation/profile.py` → `fill_target(levels)` 사용 (6장) |
+| 상황(study 등)을 말해도 반영 안 됨 | `agent/tools.py`가 `reference_situation`을 엔진에 안 넘김 | `recommendation.safe.recommend_playlist(levels, situation=profile.reference_situation)`로 호출 → 공부 요청이 로파이 연주곡 6/6으로 바뀌는 것 확인 |
+| gpt-4o-mini에서 "추천 이유 JSON 형식 아님" 오류 | `reason_generator.py`가 JSON 형식을 강제하지 않음 | `text={"format": {"type": "json_object"}}` + 입력에 "JSON" 단어 → 3/3 성공 확인. gpt-4.1-mini·gpt-5.5는 그대로도 정상 |
+| "추천곡 ID 또는 순서가 일치하지 않습니다" | 모델이 곡별 이유 순서를 섞거나 중복 (4.1-mini에서 밤편지 요청 4/4 실패) | `validate_reasons`를 track_id 매칭 + 빠진 곡 기본 문구로. gpt-5.5는 순서 지킴 |
 
 ---
 
@@ -481,3 +514,4 @@ out["tracks"]              # 비슷한 곡 (distance 순, 예시 곡 자신·다
 | 11/29 | 현명준 | requirements 버전 고정·파일명 수정, instrumentalness 단계값 수정, 상황 대표점 3개(적중률 개선), scaler 캐시, 테스트 3개 |
 | 11/30 | 현명준 | ReccoBeats API 검증(원본 일치·2023년 56%), K-pop 3,908곡 추가(reccobeats.py·add_kpop.py), train에 추가곡 합치기, 예시 곡 조회(track_lookup.py), 'NA' 제목 곡 읽기 오류 수정, 테스트 5개 |
 | 11/30 | 현명준 | 최신 main 충돌 확인(없음), 팀 브랜치 점검(추천 엔진과 합쳐 테스트 101개 통과, agent-service와 requirements 충돌), merge 후 조현 님 정제 통합 순서 제안, HANDOFF 갱신 |
+| 12/1 | 현명준 | 통합 브랜치 실제 실행 점검(모델별 비교, 연결 문제 4개 정리 → 10장 ⑥), `fill_target()` 조건부 중앙값 추가(잔잔한 요청 댄스 6/8 → 어쿠스틱 8/8), 테스트 4개 |

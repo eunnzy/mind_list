@@ -10,6 +10,7 @@ pytestmark = pytest.mark.skipif(not CATALOG_PATH.exists(), reason="catalog.csv �
 from recommendation import (  # noqa: E402
     TOOL_SCHEMAS, analyze_track, find_similar_tracks, recommend_playlist, run_function_call,
 )
+from recommendation.safe import MAX_N  # noqa: E402
 
 
 def code(result):
@@ -31,7 +32,6 @@ def test_levels_as_json_string_and_uppercase():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {},                                            # 목표 없음
     {"levels": {"foo": "low"}},                    # 모르는 특성
     {"levels": {"energy": "엄청"}},                # 모르는 단계
     {"situation": "출근"},                          # 모르는 상황
@@ -44,9 +44,14 @@ def test_bad_recommend_input_returns_bad_argument(kwargs):
     assert not r["ok"] and code(r) == "BAD_ARGUMENT"
 
 
+def test_no_goal_is_allowed_with_warning():
+    r = recommend_playlist(n=4)
+    assert r["ok"] and r["count"] == 4 and r["warnings"]
+
+
 def test_n_is_clipped_with_warning():
     r = recommend_playlist(situation="party", n=100)
-    assert r["ok"] and r["count"] == 30 and r["warnings"]
+    assert r["ok"] and r["count"] == MAX_N and r["warnings"]
 
 
 def test_track_not_found_and_empty_name():
@@ -63,14 +68,14 @@ def test_normal_similar_and_analyze():
 def test_missing_catalog_becomes_error(monkeypatch):
     def boom(*a, **k):
         raise FileNotFoundError("catalog.csv")
-    monkeypatch.setattr("recommendation.filtering.load_catalog", boom)
+    monkeypatch.setattr("recommendation.feedback.get_catalog", boom)
     assert code(recommend_playlist(situation="study")) == "CATALOG_MISSING"
 
 
 def test_unexpected_exception_becomes_internal(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("깨짐")
-    monkeypatch.setattr("recommendation.filtering.load_catalog", boom)
+    monkeypatch.setattr("recommendation.feedback.get_catalog", boom)
     assert code(recommend_playlist(situation="study")) == "INTERNAL"
 
 
@@ -89,4 +94,5 @@ def test_run_function_call_never_raises_and_returns_json(name, args, expected):
 
 def test_tool_schemas_are_json_serializable():
     json.dumps(TOOL_SCHEMAS)
-    assert {s["name"] for s in TOOL_SCHEMAS} == {"recommend_playlist", "find_similar_tracks", "analyze_track"}
+    assert {s["name"] for s in TOOL_SCHEMAS} == {
+        "recommend_playlist", "replace_track", "find_similar_tracks", "analyze_track"}

@@ -366,9 +366,18 @@ def generate_reasons(
                 *tool_outputs,
                 {
                     "role": "user",
-                    "content": profile_data
+                    "content": (
+                        "반드시 JSON 형식으로만 응답하세요.\n"
+                        + profile_data
+                    )
                 }
-            ]
+            ],
+            # JSON 출력 형식 설정
+            text={
+                "format": {
+                    "type": "json_object"
+                }
+            }
         )
 
     else:
@@ -382,24 +391,65 @@ def generate_reasons(
         response = client.responses.create(
             model=OPENAI_MODEL,
             instructions=REASON_GENERATION_PROMPT,
-            input=json.dumps(
-                input_data,
-                ensure_ascii=False,
-                allow_nan=False
-            )
+            input=(
+                "반드시 JSON 형식으로만 응답하세요.\n"
+                + json.dumps(
+                    input_data,
+                    ensure_ascii=False,
+                    allow_nan=False
+                )
+            ),
+            # JSON 출력 형식 설정
+            text={
+                "format": {
+                    "type": "json_object"
+                }
+            }
+        )
+
+    # API 응답 확인
+    print("사용 모델:", OPENAI_MODEL)
+    print("응답 상태:", response.status)
+    print("응답 내용:", repr(response.output_text))
+
+    # 응답 상태 확인
+    if response.status != "completed":
+
+        print("응답 상세:", response.output)
+        print("응답 중단 정보:", response.incomplete_details)
+
+        raise ValueError(
+            f"추천 이유 생성 미완료: {response.status}, "
+            f"{response.incomplete_details}"
+        )
+
+    # 응답 앞뒤 공백 제거
+    raw_text = response.output_text.strip()
+
+    # 빈 응답 확인
+    if not raw_text:
+
+        print("응답 상세:", response.output)
+
+        raise ValueError(
+            "추천 이유 생성 응답이 비어 있습니다."
         )
 
     # JSON 응답 변환
     try:
-        result = json.loads(response.output_text)
+        result = json.loads(raw_text)
 
     except json.JSONDecodeError as error:
+
         raise ValueError(
             "추천 이유 생성 결과가 JSON 형식이 아닙니다."
         ) from error
 
+    # JSON 객체 형식 확인
     if not isinstance(result, dict):
-        raise ValueError("추천 이유 생성 결과가 올바르지 않습니다.")
+        raise ValueError(
+            "추천 이유 생성 결과가 올바르지 않습니다."
+        )
 
     # 실제 추천곡과 생성된 추천 이유 비교
     validated_result = validate_reasons(result, tracks)

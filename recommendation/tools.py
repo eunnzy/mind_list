@@ -74,17 +74,31 @@ def find_similar_tracks(
     cat, nn = _load_resources()
 
     seed = find_track(track_name, artist)
-    if seed is None:
-        return {
-            "found": False,
-            "message": f"'{track_name}' 곡을 카탈로그에서 찾지 못했습니다",
-            "count": 0,
-            "tracks": [],
-        }
-    seed_row = cat.loc[seed]
+    if seed is not None:
+        seed_row = cat.loc[seed]
+        vector = np.asarray(scale(cat.loc[[seed]]))
+        source = str(seed_row.get("source", "dataset"))
+    else:
+        # 카탈로그에 없으면 A파트 lookup_track: 표기 차이 보정 → ReccoBeats 실시간 검색·특성값 → 없으면 안내 문구
+        from machine_learning.track_lookup import lookup_track
+
+        res = lookup_track(track_name, artist)
+        if res["status"] not in ("catalog", "reccobeats"):
+            return {
+                "found": False,
+                "status": res["status"],          # ambiguous / not_found / error
+                "message": res["message"],        # 화면에 그대로 보여 줄 안내 문구
+                "candidates": [
+                    {"track_name": c["track_name"], "artists": c["artists"]} for c in res["candidates"]
+                ],
+                "count": 0,
+                "tracks": [],
+            }
+        seed_row = res["track"]
+        vector = np.asarray(scale({f: seed_row[f] for f in FEATURES}))
+        source = seed_row["source"]
 
     # 1) NN 검색 (넉넉히 가져온 뒤 걸러낸다)
-    vector = np.asarray(scale(cat.loc[[seed]]))
     k = min(len(cat), max(n * 20, 100))
     dist, idx = nn.kneighbors(vector, n_neighbors=k)
 
@@ -115,6 +129,7 @@ def find_similar_tracks(
             "track_name": str(seed_row["track_name"]),
             "artists": str(seed_row["artists"]),
             "cluster_name": str(seed_row.get("cluster_name", "")),
+            "source": source,   # dataset / reccobeats (reccobeats = 데이터셋에 없어서 실시간으로 분석값을 받아온 곡)
         },
         "count": len(tracks),
         "tracks": tracks,
