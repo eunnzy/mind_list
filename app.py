@@ -58,6 +58,17 @@ feature_levels = load_feature_levels()
 export_ui.log_missing_keys()
 
 
+# ── 대화 말풍선 아래 "AI가 한 일" 표시 ──────────────
+# agent 의 도구 이름(agent/tools.py RECOMMENDATION_TOOLS, web_search) → 화면 이름
+TOOL_LABELS = {
+    "recommend_playlist": "🎵 플레이리스트 추천",
+    "find_similar_tracks": "🔍 비슷한 곡 찾기",
+    "replace_track": "🔁 곡 교체",
+    "analyze_track": "📊 곡 분석",
+    "web_search": "🌐 웹 검색",
+}
+
+
 # ── 화면 표시용 플레이리스트 ────────────────────
 
 @dataclass
@@ -216,6 +227,35 @@ def on_feedback(track_id: str, liked: bool):
 
 # ── 실제 AI 결과 처리 ──────────────────────────
 
+def readable_reply(text: str) -> str:
+    """AI 답변이 JSON 으로 오면 사람이 읽을 문장만 꺼낸다 (프론트 안전장치).
+
+    에이전트가 가끔 답변을 {"summary": …} 같은 JSON 으로 돌려준다 (대화에 남은 JSON 출력 지시 영향).
+    곡 정보·특성은 아래 분석 카드·플레이리스트에 이미 나오므로, 말풍선에는 요약 문장만 보여 준다.
+    JSON 이 아니거나 문장을 못 찾으면 원래 답변을 그대로 돌려준다.
+    """
+    stripped = (text or "").strip()
+    if not stripped.startswith("{"):
+        return text
+
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return text
+
+    if not isinstance(data, dict):
+        return text
+
+    # 바깥 → 안쪽 순서로 찾는다: {"summary"}, {"message"}, {"analysis": {"summary"}} 등
+    for source in (data, *(v for v in data.values() if isinstance(v, dict))):
+        for key in ("summary", "message", "text", "answer"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+
+    return text
+
+
 def apply_turn(turn, ctx, user_input: str):
 
     artifacts = turn.artifacts
@@ -298,7 +338,7 @@ def apply_turn(turn, ctx, user_input: str):
     # AI 응답 및 사용한 Tool 저장
     S.messages.append({
         "role": "assistant",
-        "content": turn.text,
+        "content": readable_reply(turn.text),
         "tools": turn.tool_calls,
         "sources": artifacts.get("sources", []),
         "track_analysis": artifacts.get("track_analysis"),
@@ -555,18 +595,23 @@ with left:
                 "- Coldplay의 Yellow와 비슷한 음악 추천해 줘."
             )
 
-        for message in S.messages:
+        for msg_index, message in enumerate(S.messages):
 
             with st.chat_message(message["role"]):
 
                 st.markdown(message["content"])
 
-                if message.get("tools"):
+                # 함수 이름 대신 사용자가 이해할 수 있는 한국어로.
+                # TOOL_LABELS 에 없는 도구는 표시하지 않는다 (하나도 없으면 줄 자체를 그리지 않음)
+                tool_labels = [
+                    TOOL_LABELS[tool]
+                    for tool in message.get("tools") or []
+                    if tool in TOOL_LABELS
+                ]
 
-                    st.caption(
-                        "🛠 "
-                        + " → ".join(message["tools"])
-                    )
+                if tool_labels:
+
+                    st.caption(" → ".join(tool_labels))
 
                 # 실제 Web Search 출처
                 if message.get("sources"):
@@ -583,11 +628,10 @@ with left:
                 # 실제 곡 분석 결과
                 if message.get("track_analysis"):
 
-                    with st.expander("곡 분석 상세"):
-
-                        st.json(
-                            message["track_analysis"]
-                        )
+                    ui.render_track_analysis(
+                        message["track_analysis"],
+                        key=str(msg_index),
+                    )
 
     if S.messages:
 
@@ -635,10 +679,6 @@ with right:
         st.markdown(
             f"**{res.title}**"
             f" · {len(tracks)}곡"
-        )
-
-        st.caption(
-            f"전체 카탈로그: {len(catalog):,}곡"
         )
 
         # 실제 C파트 추천 프로필 (유사곡 추천은 프로필을 쓰지 않아 제외)

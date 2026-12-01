@@ -10,6 +10,7 @@ app.py 가 "무엇을 어디에 그릴지"를 정한다면, 이 파일은 "각 �
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import Any, Callable
 
 import altair as alt     # 그래프 라이브러리 (Streamlit 에 기본 포함)
@@ -28,7 +29,7 @@ LEVEL_KO = {"very_low": "매우 낮음", "low": "낮음", "mid": "중간", "high
 TEMPO_KO = {"very_low": "매우 느림", "low": "느림", "mid": "보통", "high": "빠름", "very_high": "매우 빠름"}
 FEATURE_KO = {
     "energy": "에너지", "valence": "밝기", "danceability": "춤추기 좋음", "acousticness": "어쿠스틱",
-    "instrumentalness": "연주곡", "speechiness": "말/랩", "tempo": "템포(BPM)", "loudness": "음량(dB)",
+    "instrumentalness": "연주곡", "speechiness": "랩 비중", "tempo": "템포(BPM)", "loudness": "음량(dB)",
 }
 # catalog.feature_levels 가 없을 때(더미 화면, 모델 파일 없음)만 쓰는 대략값. 실제 추천에는 쓰이지 않는다.
 _FALLBACK_CENTER = {"very_low": 0.1, "low": 0.3, "mid": 0.5, "high": 0.7, "very_high": 0.9}
@@ -79,12 +80,12 @@ PLACEHOLDER_IMG = "https://placehold.co/300x300/1e1e1e/8a8a8a?text=%E2%99%AA"
 # 상황 칩: {화면에 보이는 버튼 이름: 눌렀을 때 채팅으로 보낼 문장}
 # 새 칩을 추가하려면 여기에 한 줄만 넣으면 된다.
 CHIPS = {
-    "🌧 비 오는 퇴근길": "비 오는 퇴근길인데 지쳤어. 집 갈 때쯤엔 기운 났으면 좋겠어",
-    "📚 집중 공부": "시험 공부해야 하는데 가사 없는 음악으로 집중하고 싶어",
-    "🌙 잠들기 전": "잠들기 전에 마음을 천천히 가라앉히고 싶어",
-    "🎉 파티 시작": "친구들이랑 파티 시작! 점점 더 신나게 달리고 싶어",
-    "☕ 여유로운 오후": "주말 오후 카페에서 여유롭게 쉬고 있어",
-    "🏃 운동": "러닝하러 나가. 템포 빠르고 힘 나는 곡으로",
+    "🌂 비 오는 퇴근길": "비 오는 퇴근길인데 지쳤어. 집 갈 때쯤엔 기운 나는 음악 추천해 줘",
+    "📚 집중 공부": "시험 공부할 때 집중하기 좋은 가사 없는 음악 추천해 줘",
+    "🌙 잠들기 전": "잠들기 전에 마음을 천천히 가라앉혀 줄 음악 추천해 줘",
+    "🎉 파티 시작": "친구들이랑 파티 시작! 점점 더 신나지는 음악 추천해 줘",
+    "🍰 여유로운 오후": "주말 오후 카페에서 여유롭게 듣기 좋은 음악 추천해 줘",
+    "🏃 운동": "운동할 때 듣기 좋은 템포 빠르고 힘 나는 음악 추천해 줘",
 }
 
 
@@ -324,3 +325,57 @@ def render_track_cards(tracks: pd.DataFrame, liked: set[str], disliked: set[str]
             # 토글은 켜고 끈 상태가 key 로 기억된다 → 켜 둔 곡은 rerun 후에도 플레이어가 열려 있다
             if st.toggle("▶ 이 곡 재생", key=f"play_{tid}"):
                 _render_player(r, meta)
+
+
+# ── 곡 분석 카드 ─────────────────────────────────────
+def render_track_analysis(analysis: dict, key: str) -> None:
+    """대화 말풍선 아래의 곡 분석 결과 카드 (recommendation.tools.analyze_track 결과).
+
+    analysis 에서 읽는 값: found, message, track{track_id, track_name, artists, album_name, genres},
+                          cluster_name, features{특성: {percentile, level}}, highlights
+    key: 같은 곡을 여러 번 분석해도 재생 토글이 겹치지 않도록 말풍선마다 다른 값 (app.py 가 넘김)
+
+    특성 막대는 원래 값이 아니라 '전체 곡 중 위치'(percentile)로 그린다.
+    템포(BPM)·음량(dB)처럼 단위가 제각각이라, 위치로 그려야 8개를 같은 기준으로 비교할 수 있다.
+    """
+    if not analysis.get("found"):
+        # 엔진 문장("'제목' 곡을 카탈로그에서 찾지 못했습니다")은 말투가 달라서, 제목만 꺼내 앱 말투로 다시 쓴다
+        m = re.search(r"'(.+?)'", analysis.get("message") or "")
+        target = f"'{m.group(1)}' 곡은" if m else "이 곡은"
+        st.caption(f"{target} 아직 분석할 수 없어요. 제목이나 아티스트 이름을 다시 확인해 주세요.")
+        return
+
+    t = analysis["track"]
+    tid = t["track_id"]
+    meta = track_meta((tid,)).get(tid) or {"image_url": None, "spotify_url": spotify.track_url(tid),
+                                           "embed_url": spotify.embed_url(tid)}
+
+    with st.expander(f"🎧 {t['track_name']} 분석", expanded=True):
+        # 위쪽: 곡 카드와 같은 모양 [사진 | 제목·아티스트·태그]
+        c_img, c_info = st.columns([1, 3], vertical_alignment="center")
+        c_img.image(meta.get("image_url") or PLACEHOLDER_IMG, width="stretch")
+        with c_info:
+            artists = t["artists"].replace(";", ", ")
+            st.markdown(f"**{t['track_name']}**  \n{artists} · 앨범 {t['album_name']}")
+            tags = [f"`{analysis.get('cluster_name', '')}`", *t.get("genres", [])]
+            st.caption(" · ".join(tag for tag in tags if tag and tag != "``"))
+
+        # 두드러진 특징 (최대 4개)
+        if analysis.get("highlights"):
+            st.markdown("✨ " + " · ".join(analysis["highlights"]))
+
+        # 특성 8개: [이름 | 막대 | 단계]. 막대 = 전체 곡 중 위치(백분위)
+        features = analysis.get("features", {})
+        for f in EDITOR_FEATURES:
+            if f not in features:
+                continue
+            info = features[f]
+            names = TEMPO_KO if f == "tempo" else LEVEL_KO
+            c1, c2, c3 = st.columns([1.3, 3, 1.1], vertical_alignment="center")
+            c1.caption(FEATURE_KO[f].split("(")[0])   # "템포(BPM)" → "템포" (막대는 단위가 아니라 위치라서)
+            c2.progress(min(1.0, max(0.0, float(info.get("percentile", 0)))))
+            c3.caption(names.get(info.get("level"), ""))
+
+        # 곡 카드와 같은 재생 (Spotify 플레이어 + YouTube)
+        if st.toggle("▶ 이 곡 재생", key=f"analysis_play_{key}_{tid}"):
+            _render_player(pd.Series({"track_name": t["track_name"], "artists": t["artists"]}), meta)
