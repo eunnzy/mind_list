@@ -6,17 +6,20 @@ C팀 에이전트가 만드는 preferred_genres / excluded_genres / preferred_ar
 - 장르 : 영어/한글 이름을 카탈로그 장르(예: k-pop, hip-hop)로 바꾸고, rock 처럼 계열이 있으면
          hard-rock, j-rock 등도 함께 본다. 곡에는 장르가 여러 개 붙어 있으니 하나라도 맞으면 통과.
          못 찾은 장르는 무시하고 경고만 남긴다.
-- 아티스트 : 카탈로그에서 그 아티스트의 곡을 찾아 후보에 추가하고 점수를 조금 올린다.
-             (분위기 점수가 우선이고, 한 아티스트가 독점하지 않도록 기존 아티스트 제한은 그대로 적용)
+- 아티스트 : 카탈로그에서 그 아티스트의 곡을 찾는다. feedback.recommend_with_feedback 이 이 곡들을
+             (아티스트당 곡 수 제한 없이) 먼저 채우고, 모자란 자리만 분위기가 맞는 다른 가수 곡으로 채운다.
 """
 import pandas as pd
 
-ARTIST_BONUS = 0.15   # 선호 아티스트 곡에 더하는 점수 (최종 점수는 대략 0.3~0.6 범위)
-
 # 한글/자주 쓰는 표현 -> 카탈로그 장르 (비어 있는 목록은 카탈로그에 없는 장르라는 뜻)
 GENRE_ALIASES = {
-    "케이팝": ["k-pop"], "k팝": ["k-pop"], "kpop": ["k-pop"], "한국": ["k-pop"], "한국노래": ["k-pop"],
-    "제이팝": ["j-pop"], "jpop": ["j-pop"], "일본": ["j-pop", "j-rock", "j-dance", "j-idol", "anime"],
+    "케이팝": ["k-pop"], "k팝": ["k-pop"], "kpop": ["k-pop"],
+    # 한국 곡 전체: A팀 장르 보강(12/1)으로 한국 인디(k-indie)·한국 발라드(k-ballad) 추가
+    "한국": ["k-pop", "k-indie", "k-ballad"], "한국노래": ["k-pop", "k-indie", "k-ballad"],
+    "한국-노래": ["k-pop", "k-indie", "k-ballad"], "가요": ["k-pop", "k-indie", "k-ballad"],
+    "한국-인디": ["k-indie"], "한국인디": ["k-indie"], "k인디": ["k-indie"], "korean-indie": ["k-indie"],
+    "발라드": ["k-ballad"], "한국-발라드": ["k-ballad"], "한국발라드": ["k-ballad"],
+    "제이팝": ["j-pop"], "jpop": ["j-pop"], "j팝": ["j-pop"], "일본": ["j-pop", "j-rock", "j-dance", "j-idol", "anime"],
     "팝": ["pop"], "팝송": ["pop"], "락": ["rock"], "록": ["rock"], "메탈": ["metal"],
     "힙합": ["hip-hop"], "랩": ["hip-hop"], "hiphop": ["hip-hop"],
     "알앤비": ["r-n-b"], "r&b": ["r-n-b"], "rnb": ["r-n-b"], "rb": ["r-n-b"],
@@ -25,7 +28,7 @@ GENRE_ALIASES = {
     "컨트리": ["country"], "블루스": ["blues"], "레게": ["reggae"], "라틴": ["latin"],
     "소울": ["soul"], "펑크": ["punk"], "디스코": ["disco"], "애니": ["anime"], "애니메이션": ["anime"],
     "어쿠스틱": ["acoustic"], "피아노": ["piano"], "앰비언트": ["ambient"], "뉴에이지": ["new-age"],
-    "오페라": ["opera"], "발라드": [],   # 카탈로그에 발라드 장르는 없음
+    "오페라": ["opera"],
 }
 
 

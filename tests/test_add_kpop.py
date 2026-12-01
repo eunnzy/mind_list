@@ -31,3 +31,20 @@ def test_clean_extra_keeps_only_new_original_tracks(monkeypatch):
     assert out.loc[out.track_id == "quiet", "loudness"].item() == -35.0   # 기존 정제와 같은 clip
     assert (out["source"] == "reccobeats").all() and out["genres"].map(lambda g: g == ["k-pop"]).all()
     assert set(AUDIO_FEATURES) <= set(out.columns)
+
+
+def test_artist_plan_merges_genres_across_groups():
+    plan = add_kpop.artist_plan()
+    assert plan["YOASOBI"][0] == ["j-pop"]
+    assert plan["HYUKOH"][0] == ["k-pop", "k-indie", "indie"]       # K-pop 목록 + 인디 목록
+    assert plan["HYUKOH"][1] == add_kpop.MAX_ALBUMS_PER_ARTIST     # 앨범 수는 큰 쪽
+    assert plan["Sung Si Kyung"] == (["k-ballad"], add_kpop.MAX_ALBUMS_OTHER)
+
+
+def test_clean_extra_uses_per_track_genres(monkeypatch):
+    raw = pd.DataFrame([dict(track_id="j1", track_name="Idol", artists="YOASOBI", album_name="A", popularity=80,
+                             duration_ms=200_000, release_date="2023-04-12", main_artist="YOASOBI",
+                             genre_list=["j-pop"])])
+    monkeypatch.setattr(add_kpop.rb, "audio_features", lambda ids: {i: {**feats(), "href": i} for i in ids})
+    out, _ = add_kpop.clean_extra(raw, pd.DataFrame({"track_id": ["x"], "track_name": ["zz"], "artists": ["zz"]}))
+    assert out["genres"].tolist() == [["j-pop"]]

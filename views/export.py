@@ -173,7 +173,7 @@ def _spotify_tab(tracks: pd.DataFrame, default_name: str) -> None:
     done = S.get("spotify_export")
     if done and done["sig"] == _signature(tracks):
         # ① 지금 곡 목록으로 이미 만들었음 → 전체 재생 플레이어 + 열기 링크
-        st.success("내 Spotify 계정에 만든 플레이리스트예요. 아래 플레이어에서 전체를 이어 들을 수 있어요.")
+        st.success("내 Spotify 계정에 만든 플레이리스트예요. 아래 플레이어에서 들을 수 있어요.")
         st.iframe(spotify_export.playlist_embed_url(done["id"]), height=380)
         st.link_button("🟢 Spotify 앱에서 열기", done["url"], width="stretch")
         _copy_links_expander(tracks)
@@ -185,7 +185,7 @@ def _spotify_tab(tracks: pd.DataFrame, default_name: str) -> None:
         _copy_links_expander(tracks, expanded=True)
         return
 
-    st.caption("Spotify 에서 전체를 이어 들으려면 내 계정에 플레이리스트를 먼저 만들어야 해요.")
+    st.caption("내 Spotify 계정에 플레이리스트를 추가해서 들어 보세요.")
     # key 가 있으므로 사용자가 고친 이름은 rerun 후에도 유지된다
     name = st.text_input("플레이리스트 이름", value=default_name, key="export_name")
     _spotify_create(name, tracks)
@@ -208,8 +208,7 @@ def _spotify_create(name: str, tracks: pd.DataFrame) -> None:
     else:
         # ④ 아직 로그인 안 함 → 로그인 링크 (누르면 새 탭에서 Spotify 로그인)
         url = spotify_export.authorize_url(_remember_for_login(name))
-        st.link_button("Spotify 로그인 후 만들기", url, width="stretch", type="primary")
-        st.caption("새 탭에서 로그인하면 그 탭에 플레이리스트가 만들어져요.")
+        st.link_button("Spotify 로그인 후 플레이리스트 만들기", url, width="stretch", type="primary")
 
 
 def _copy_links_expander(tracks: pd.DataFrame, expanded: bool = False) -> None:
@@ -265,7 +264,7 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
         return
 
     # (참고) 곡당 쿼터 100 → 하루 약 6번. 사용자 화면에는 보여 주지 않는다.
-    st.caption("곡마다 YouTube 영상을 찾아 전체를 이어 재생해요.")
+    st.caption("플레이리스트를 YouTube로 들어 보세요.")
     if st.button("YouTube 재생목록 만들기", width="stretch", type="primary"):
         # 곡마다 YouTube 검색 → 하루 한도가 있으므로 버튼을 눌렀을 때만 실행
         with st.spinner("YouTube 에서 곡을 찾는 중..."):

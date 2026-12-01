@@ -1,3 +1,4 @@
+
 import json
 
 from agent.profile_builder import RecommendationProfile
@@ -20,6 +21,18 @@ RECOMMENDATION_TOOLS = [
         "type": "function",
         "name": "recommend_playlist",
         "description": "사용자의 감정과 상황에 맞는 플레이리스트를 추천한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "type": "function",
+        "name": "replace_track",
+        "description": "현재 플레이리스트에서 사용자가 지정한 곡만 교체한다.",
         "parameters": {
             "type": "object",
             "properties": {},
@@ -128,18 +141,33 @@ def recommend_playlist(
     # 싫어요 우선 적용
     liked -= disliked
 
-    # 좋아요 곡에도 Explicit 제외 조건 적용
-    if liked and not profile.allow_explicit:
+    # 좋아요 곡에도 현재 추천 조건 적용
+    if liked:
+        from recommendation.profile import build_target_profile
+
         catalog = get_catalog()
 
-        allowed_ids = set(
-            catalog.loc[
-                ~catalog["explicit"].astype(bool),
-                "track_id"
-            ]
-        )
+        liked_tracks = catalog[
+            catalog["track_id"].isin(liked)
+        ].copy()
 
-        liked &= allowed_ids
+        # 선정성 제외 조건 적용
+        if not profile.allow_explicit:
+            liked_tracks = liked_tracks[
+                ~liked_tracks["explicit"].astype(bool)
+            ]
+
+        # 현재 음악 특성 조건 적용
+        if final_levels:
+            target_profile = build_target_profile(final_levels)
+
+            for feature, (low, high) in target_profile["ranges"].items():
+                liked_tracks = liked_tracks[
+                    liked_tracks[feature].between(low, high)
+                ]
+
+        # 현재 조건을 만족하는 좋아요 곡만 고정
+        liked &= set(liked_tracks["track_id"])
 
     # 기존 추천곡 제외 (좋아요한 곡은 유지)
     excluded = (set(exclude_ids or ()) - liked) | disliked
@@ -176,6 +204,93 @@ def recommend_playlist(
         preferred_artists=profile.preferred_artists
     )
     print("\n\n ********** result = ", result)
+    return result
+
+
+def replace_track(
+    profile: RecommendationProfile,
+    current_ids: list[str],
+    replace_positions: list[int],
+    disliked: set[str] | None = None,
+) -> dict:
+    """현재 플레이리스트에서 지정한 곡만 교체한다."""
+
+    from recommendation.feedback import (
+        replace_track as engine_replace_track
+    )
+
+    # 현재 플레이리스트 확인
+    if not current_ids:
+        raise ValueError("현재 플레이리스트가 없습니다.")
+
+    # 교체할 곡 번호 확인
+    if not replace_positions:
+        raise ValueError("교체할 곡 번호가 필요합니다.")
+
+    # 곡 번호 범위 검사
+    for position in replace_positions:
+        if type(position) is not int:
+            raise ValueError("곡 번호는 정수여야 합니다.")
+
+        if not 1 <= position <= len(current_ids):
+            raise ValueError(
+                f"{position}번 곡은 현재 플레이리스트에 없습니다."
+            )
+
+    # 중복된 교체 번호 제거
+    positions = sorted(set(replace_positions))
+
+    # 기존 추천 조건 유지
+    final_levels = resolve_recommendation_levels(profile)
+
+    # 현재 곡 목록 복사 (순서 유지)
+    updated_ids = list(current_ids)
+
+    # 기존 곡 및 싫어요 곡 제외
+    excluded = set(current_ids) | set(disliked or ())
+
+    replaced_tracks = []
+    result = {}
+
+    # 지정한 곡을 순서대로 교체
+    for position in positions:
+
+        index = position - 1
+        replace_id = updated_ids[index]
+
+        result = engine_replace_track(
+            levels=final_levels,
+            current_ids=updated_ids,
+            replace_id=replace_id,
+            exclude_ids=sorted(excluded),
+            allow_explicit=profile.allow_explicit,
+            preferred_genres=profile.preferred_genres,
+            excluded_genres=profile.excluded_genres,
+        )
+
+        new_track = result["track"]
+
+        # 교체 결과 반영
+        updated_ids = [
+            track["track_id"]
+            for track in result["tracks"]
+        ]
+
+        # 교체된 기존 곡과 새로운 곡의 중복 추천 방지
+        excluded.add(replace_id)
+        excluded.add(new_track["track_id"])
+
+        replaced_tracks.append({
+            "position": position,
+            "old_track_id": replace_id,
+            "new_track_id": new_track["track_id"],
+            "track": new_track,
+        })
+
+    # 전체 교체 결과 저장
+    result["replaced_tracks"] = replaced_tracks
+    result["replace_positions"] = positions
+
     return result
 
 
@@ -240,6 +355,8 @@ def execute_tool(
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
     exclude_ids: set[str] | None = None,
+    current_ids: list[str] | None = None,
+    replace_positions: list[int] | None = None,
 ) -> dict:
     """호출된 Tool 이름에 따라 실제 함수를 실행한다."""
 
@@ -249,6 +366,14 @@ def execute_tool(
             liked=liked,
             disliked=disliked,
             exclude_ids=exclude_ids,
+        )
+
+    if tool_name == "replace_track":
+        return replace_track(
+            profile=profile,
+            current_ids=current_ids or [],
+            replace_positions=replace_positions or [],
+            disliked=disliked,
         )
 
     if tool_name == "find_similar_tracks":
@@ -270,6 +395,7 @@ def execute_tool(
 
     raise ValueError(f"지원하지 않는 Tool입니다: {tool_name}")
 
+
 def serialize_result(result: dict) -> str:
     """추천 및 분석 결과를 JSON 문자열로 변환한다."""
 
@@ -286,6 +412,8 @@ def process_tool_calls(
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
     exclude_ids: set[str] | None = None,
+    current_ids: list[str] | None = None,
+    replace_positions: list[int] | None = None,
 ) -> tuple[list[dict], dict, list[str]]:
     """GPT의 Function Call을 실행하고 결과를 반환한다."""
 
@@ -307,12 +435,18 @@ def process_tool_calls(
             liked=liked,
             disliked=disliked,
             exclude_ids=exclude_ids,
+            current_ids=current_ids,
+            replace_positions=replace_positions,
         )
 
         output = serialize_result(result)
 
         if item.name == "recommend_playlist":
             artifacts["playlist"] = result
+
+        elif item.name == "replace_track":
+            artifacts["playlist"] = result
+            artifacts["replaced_tracks"] = result["replaced_tracks"]
 
         elif item.name == "find_similar_tracks":
             artifacts["similar_tracks"] = result
