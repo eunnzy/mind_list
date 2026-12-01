@@ -29,7 +29,7 @@ from agent.prompts import (
     CLARIFICATION_PROMPT
 )
 from agent.reason_generator import generate_reasons
-
+from agent.prompts import SERVICE_HELP_MESSAGE
 
 @dataclass
 class AgentTurn:
@@ -258,6 +258,10 @@ def run_agent(
 
         artifacts["sources"] = search_result["sources"]
         tool_calls.append("web_search")
+
+    elif analysis.intent == "service_help":    
+        # 서비스 안내 기능 추가 261201 => 서비스 안내 기능은 응답 메시지만 반환
+        result_text = SERVICE_HELP_MESSAGE
 
     else:
 

@@ -17,6 +17,7 @@ IntentType = Literal[
     "analyze_track",        # 곡 분석
     "search_info",          # 음악 정보 검색
     "clarify",              # 추가 질문 및 감정 기반 대화
+    "service_help",         # 서비스 기능 및 사용 방법 안내
     "unknown"               # 지원하지 않는 요청
 ]
 
