@@ -282,7 +282,7 @@ def handle_user_message(text: str):
     })
 
     with st.spinner(
-        "AI가 기분을 해석하고 곡을 고르는 중..."
+        "플레이리스트를 만드는 중이에요..."
     ):
 
         try:
