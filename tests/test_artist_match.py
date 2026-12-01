@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from machine_learning.data import CATALOG_PATH
-from machine_learning.track_lookup import artist_matches
+from machine_learning.track_lookup import artist_match_level, artist_matches, keep_best_artist_matches
 from machine_learning.train import KMEANS_PATH, NN_PATH
 
 
@@ -105,3 +105,64 @@ def test_reccobeats_search_needs_exact_artist(monkeypatch):
     monkeypatch.setattr(tl.rb, "find_artist", lambda *a, **k: None)
     assert [h["track_id"] for h in tl._from_reccobeats("Zzq Same Title", "Coldplay")] == ["real"]
     assert [h["track_id"] for h in tl._from_reccobeats("Zzq Same Title", "Cold")] == ["a"]
+
+
+
+# ── 3차 수정: 표기가 정확히 같은 곡 우선 (ROSÉ ≠ The Rose) ────────────────
+
+@pytest.mark.parametrize("names, artist, level", [
+    (["ROSÉ"], "Rosé", 2),            # 대소문자만 다름 → 같은 표기
+    (["HEIZE"], "Heize", 2),
+    (["The Rose"], "ROSÉ", 1),        # 악센트·The까지 무시해야 같음 → 느슨한 일치
+    (["The Beatles"], "Beatles", 1),
+    (["Coldplay"], "cold", 0),
+    (["IU"], None, 2),                # 아티스트를 안 주면 통과
+])
+def test_match_level(names, artist, level):
+    assert artist_match_level(names, artist) == level
+
+
+def test_keep_best_prefers_exact_spelling():
+    items = [["The Rose"], ["ROSÉ"], ["HIM"], ["The Him"]]
+    assert keep_best_artist_matches(items, lambda x: x, "ROSÉ") == [["ROSÉ"]]
+    assert keep_best_artist_matches(items, lambda x: x, "The Rose") == [["The Rose"]]
+    assert keep_best_artist_matches(items, lambda x: x, "HIM") == [["HIM"]]
+    assert keep_best_artist_matches([["The Beatles"]], lambda x: x, "Beatles") == [["The Beatles"]]   # 느슨한 일치만 있으면 그것
+    assert keep_best_artist_matches(items, lambda x: x, "Coldplay") == []
+
+
+@needs_models
+def test_reccobeats_prefers_exact_artist(monkeypatch):
+    """같은 제목을 ROSÉ와 The Rose가 모두 냈을 때, 입력한 표기의 아티스트만 고른다."""
+    from machine_learning import track_lookup as tl
+
+    def song(artist, sid, pop):
+        return {"trackTitle": "Zzq Gone", "artists": [{"name": artist}],
+                "href": f"https://open.spotify.com/track/{sid}", "popularity": pop}
+
+    results = [song("The Rose", "rose_band", 90), song("ROSÉ", "rose_solo", 60)]
+    monkeypatch.setattr(tl.rb, "get", lambda path, **p: {"content": results} if path == "track/search" else None)
+    monkeypatch.setattr(tl.rb, "find_artist", lambda *a, **k: None)
+    assert [h["track_id"] for h in tl._from_reccobeats("Zzq Gone", "ROSÉ")] == ["rose_solo"]
+    assert [h["track_id"] for h in tl._from_reccobeats("Zzq Gone", "The Rose")] == ["rose_band"]
+    # 'Rose'는 둘 다 느슨하게만 일치 → 둘 다 후보 (lookup_track은 '어떤 곡인지' 되묻는다)
+    assert {h["track_id"] for h in tl._from_reccobeats("Zzq Gone", "Rose")} == {"rose_band", "rose_solo"}
+
+
+def test_find_track_prefers_exact_artist():
+    """유사곡 기준 곡: 인기도가 더 높아도 표기가 다른 The Rose 곡을 고르지 않는다."""
+    from recommendation.tools import find_track
+
+    cat = pd.DataFrame({"track_name": ["Gone", "Gone"], "artists": ["The Rose", "ROSÉ"],
+                        "popularity": [90, 60]}, index=[1, 2])
+    assert find_track("Gone", "ROSÉ", catalog=cat) == 2
+    assert find_track("Gone", "The Rose", catalog=cat) == 1
+
+
+@needs_models
+def test_catalog_accent_variant_picks_exact_spelling():
+    """카탈로그에 실제로 있는 사례: 같은 악단이 Tipica/Típica 두 표기로 등록됨."""
+    from machine_learning.track_lookup import lookup_track
+    for spelling in ["Orquesta Tipica Porteña", "Orquesta Típica Porteña"]:
+        res = lookup_track("Cambalache", spelling)
+        assert res["status"] == "catalog" and spelling in res["track"]["artists"].split(";")

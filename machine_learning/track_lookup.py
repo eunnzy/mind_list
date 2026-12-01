@@ -75,21 +75,34 @@ def artist_key(name) -> str:
     return norm(s)
 
 
-def artist_matches(names, artist: str | None) -> bool:
-    """곡의 아티스트 목록(names) 중 하나와 정확히 같은지. 기호·대소문자·띄어쓰기 무시.
+def artist_match_level(names, artist: str | None) -> int:
+    """곡의 아티스트 목록(names)과 찾는 아티스트가 얼마나 같은지.
 
-    부분 일치는 쓰지 않는다 (I.N→Minos, cold→Coldplay, Rain→Trainer 오인 방지).
-    협업곡은 데이터가 아티스트를 이미 나눠 주므로(카탈로그 ;, ReccoBeats 목록) 정확 비교로 충분하다.
-    표기가 다른 같은 사람(아이유↔IU)은 별칭 표에서 처리한다.
+    2: 표기가 같음 (대소문자·띄어쓰기·기호만 무시)       ROSÉ = Rosé, HEIZE = Heize
+    1: 악센트·앞의 The까지 무시하면 같음                  Beatles = The Beatles, Beyonce = Beyoncé
+    0: 다름 (부분 일치는 쓰지 않음: I.N≠Minos, cold≠Coldplay)
+    아티스트를 안 주면 2. 같은 제목 후보가 여러 개면 keep_best_artist_matches로 2를 우선한다
+    (ROSÉ로 찾을 때 The Rose 제외).
     """
-    if not artist:
-        return True
-    a = artist_key(artist)
-    return not a or any(a == artist_key(x) for x in names)
+    if not artist or not artist_key(artist):
+        return 2
+    names = list(names)
+    if any(norm(x) == norm(artist) for x in names):
+        return 2
+    if any(artist_key(x) == artist_key(artist) for x in names):
+        return 1
+    return 0
 
 
-def _artist_ok(artists: set[str], artist: str | None) -> bool:
-    return artist_matches(artists, artist)
+def artist_matches(names, artist: str | None) -> bool:
+    return artist_match_level(names, artist) > 0
+
+
+def keep_best_artist_matches(items: list, names_of, artist: str | None) -> list:
+    """items 중 아티스트가 가장 잘 맞는 단계(2 > 1)의 항목만 남긴다. 하나도 안 맞으면 빈 목록."""
+    levels = [artist_match_level(names_of(item), artist) for item in items]
+    best = max(levels, default=0)
+    return [item for item, level in zip(items, levels) if best and level == best]
 
 
 def _result(status: str, title: str, track: dict | None = None, candidates: list[dict] | None = None) -> dict:
@@ -100,8 +113,8 @@ def _result(status: str, title: str, track: dict | None = None, candidates: list
 def _from_catalog(title: str, artist: str | None) -> pd.DataFrame:
     cat = _catalog()
     hit = cat[cat["_title"] == norm(base_title(title))]
-    hit = hit[hit["_artists"].map(lambda a: _artist_ok(a, artist)).to_numpy(dtype=bool)]
-    return hit.sort_values("popularity", ascending=False)
+    keep = keep_best_artist_matches(list(hit.index), lambda i: hit.at[i, "artists"].split(";"), artist)
+    return hit.loc[keep].sort_values("popularity", ascending=False)
 
 
 def _from_reccobeats(title: str, artist: str | None) -> list[dict]:
@@ -111,10 +124,11 @@ def _from_reccobeats(title: str, artist: str | None) -> list[dict]:
     hits = []
     for t in data.get("content", []):
         names = [a["name"] for a in t["artists"]]
-        if norm(base_title(t["trackTitle"])) != want or not _artist_ok(set(names), artist):
+        if norm(base_title(t["trackTitle"])) != want:
             continue
         hits.append({"track_id": rb.spotify_id(t), "track_name": t["trackTitle"], "artists": ";".join(names),
                      "popularity": t.get("popularity") or 0})
+    hits = keep_best_artist_matches(hits, lambda h: h["artists"].split(";"), artist)
     if not hits and artist and len(artist.strip()) >= 3:
         # 'Golden'처럼 흔한 제목은 검색 50건 안에 없을 수 있음 → 아티스트 곡 목록에서 다시 찾기
         found = rb.find_artist(artist.strip(), max_candidates=LIVE_MAX_ARTISTS)
