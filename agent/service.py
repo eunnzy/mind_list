@@ -8,6 +8,7 @@ AI Agent의 전체 실행 흐름을 관리한다.
 - 감정 기반 대화 및 추가 질문
 - 추천 목표 프로필 생성
 - 기존 추천 조건 유지 및 재추천
+- 특정 곡 교체
 - Custom Tool 및 Function Calling
 - 검색 기능 연동
 - 개인화된 추천 이유 생성
@@ -56,7 +57,8 @@ def run_agent(
     profile: RecommendationProfile | None = None,
     liked: set[str] | None = None,
     disliked: set[str] | None = None,
-    current_ids: set[str] | None = None,
+    current_ids: list[str] | None = None,
+    current_playlist: list[dict] | None = None,
 ) -> tuple[AgentTurn, AgentContext]:
     """AI Agent 실행"""
 
@@ -72,6 +74,10 @@ def run_agent(
     liked = set() if liked is None else liked.copy()
     disliked = set() if disliked is None else disliked.copy()
 
+    # 현재 플레이리스트 정보 초기화
+    current_ids = list(current_ids or [])
+    current_playlist = list(current_playlist or [])
+
     # 응답 및 실행 결과 초기화
     result_text = ""
     result_response_id = response_id
@@ -79,13 +85,15 @@ def run_agent(
     tool_calls = []
     tool_name = None
     exclude_ids = set()
+    replace_positions = []
 
-    # 이전 대화, 추천 프로필 및 기본 곡 수 기반 의도 분석
+    # 이전 대화, 추천 프로필, 현재 플레이리스트 기반 의도 분석
     analysis = analyze_intent(
         user_input=text,
         previous_response_id=response_id,
         previous_profile=profile,
-        default_length=length
+        default_length=length,
+        current_playlist=current_playlist,
     )
 
     # 의도 유형에 따른 기능 분기
@@ -120,6 +128,80 @@ def run_agent(
             # 현재 플레이리스트 곡 제외
             # 좋아요한 곡의 유지 여부는 tools.py에서 처리
             exclude_ids = set(current_ids)
+
+    elif analysis.intent == "replace_track":
+
+        # 기존 추천 프로필 또는 플레이리스트 확인
+        if profile is None or not current_ids or not current_playlist:
+
+            result_text = (
+                "아직 교체할 플레이리스트가 없어요. "
+                "먼저 음악을 추천받아 보세요!"
+            )
+
+        # 교체 대상이 명확하지 않은 경우
+        elif not analysis.replace_positions:
+
+            result_text = (
+                "어떤 곡을 바꿔드릴까요? "
+                "교체할 곡의 번호나 제목을 알려주세요."
+            )
+
+        # 교체할 곡 번호 범위 검사
+        elif any(
+            type(position) is not int
+            or not 1 <= position <= len(current_ids)
+            for position in analysis.replace_positions
+        ):
+
+            result_text = (
+                f"현재 플레이리스트에는 {len(current_ids)}곡이 있어요. "
+                "목록에 있는 곡 번호를 알려주세요."
+            )
+
+        # 화면에 표시된 곡과 실제 곡 ID의 순서 확인
+        elif [
+            track.get("track_id")
+            for track in current_playlist
+        ] != current_ids:
+
+            result_text = (
+                "현재 플레이리스트 정보를 확인하지 못했어요. "
+                "곡을 다시 추천받은 후 교체해 주세요."
+            )
+
+        else:
+
+            # 중복된 교체 번호 제거
+            replace_positions = sorted(
+                set(analysis.replace_positions)
+            )
+
+            # 기존 추천 프로필 그대로 유지
+            tool_name = "replace_track"
+
+        # 교체 대상을 다시 확인해야 하는 경우
+        # 이전 사용자 요청과 안내 메시지를 다음 대화에 연결
+        if tool_name is None:
+
+            clarification_response = client.responses.create(
+                model=OPENAI_MODEL,
+                previous_response_id=response_id,
+                instructions=(
+                    "제공된 안내 메시지를 그대로 반환한다. "
+                    "곡 교체가 실행되었다고 말하지 않는다."
+                ),
+                input=json.dumps(
+                    {
+                        "user_input": text,
+                        "message": result_text,
+                    },
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ),
+            )
+
+            result_response_id = clarification_response.id
 
     elif analysis.intent == "clarify":
 
@@ -213,20 +295,98 @@ def run_agent(
         )
 
         # Custom Tool 실행 및 사용자 피드백 전달
-        # 재추천 시 기존 추천곡 ID도 함께 전달
+        # 재추천 및 특정 곡 교체 정보도 함께 전달
         tool_outputs, artifacts, tool_calls = process_tool_calls(
             response=response,
             profile=execution_profile,
             liked=liked,
             disliked=disliked,
             exclude_ids=exclude_ids,
+            current_ids=current_ids,
+            replace_positions=replace_positions,
         )
 
         if not tool_outputs:
             raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
 
-        # 추천 결과 기반 개인화된 추천 이유 생성
-        if tool_name in (
+        # 특정 곡 교체 결과 처리
+        if tool_name == "replace_track":
+
+            recommendation_result = artifacts["playlist"]
+
+            # 교체된 곡만 추출
+            replaced_tracks = artifacts["replaced_tracks"]
+
+            changed_ids = {
+                track["new_track_id"]
+                for track in replaced_tracks
+            }
+
+            changed_result = {
+                **recommendation_result,
+                "tracks": [
+                    track
+                    for track in recommendation_result["tracks"]
+                    if track["track_id"] in changed_ids
+                ],
+                "count": len(replaced_tracks),
+            }
+
+            # 교체된 곡의 추천 이유만 생성
+            # reason_generator.py에서 교체 전용 처리 연동 예정
+            reasons = generate_reasons(
+                profile=execution_profile,
+                recommendation_result=changed_result,
+                previous_response_id=response.id,
+                tool_outputs=tool_outputs,
+                replacement=True,
+            )
+
+            # 기존 곡의 추천 이유 유지
+            previous_reason_map = {
+                track["track_id"]: track.get("why", "")
+                for track in current_playlist
+            }
+
+            # 새로 교체된 곡의 추천 이유 저장
+            new_reason_map = {
+                track["track_id"]: track["why"]
+                for track in reasons["track_reasons"]
+            }
+
+            # 기존 추천 이유와 새로운 추천 이유 결합
+            reason_map = {
+                **previous_reason_map,
+                **new_reason_map,
+            }
+
+            # 전체 플레이리스트 순서에 맞춰 추천 이유 구성
+            artifacts["track_reasons"] = [
+                {
+                    "track_id": track["track_id"],
+                    "why": reason_map.get(
+                        track["track_id"],
+                        ""
+                    ),
+                }
+                for track in recommendation_result["tracks"]
+            ]
+
+            # 교체한 곡 번호를 사용자에게 안내
+            position_text = ", ".join(
+                f"{position}번"
+                for position in replace_positions
+            )
+
+            result_text = (
+                f"{position_text} 곡을 교체했어요! "
+                "나머지 곡과 기존 추천 조건은 그대로 유지했어요. 🎧"
+            )
+
+            result_response_id = reasons["response_id"]
+
+        # 일반 추천 결과 기반 개인화된 추천 이유 생성
+        elif tool_name in (
             "recommend_playlist",
             "find_similar_tracks"
         ):

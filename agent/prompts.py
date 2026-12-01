@@ -22,6 +22,7 @@ INTENT_ANALYSIS_PROMPT = """
 
 # 3. 사용자 의도 유형
 
+- replace_track: 현재 플레이리스트의 특정 곡만 교체
 - recommend_playlist: 감정, 상황, 분위기에 맞는 플레이리스트 추천
 - reroll_playlist: 기존 추천 조건을 유지하면서 새로운 곡 추천
 - find_similar_tracks: 특정 음악과 비슷한 음악 추천
@@ -58,6 +59,61 @@ recommend_playlist로 분류한다.
 
 기존 추천 프로필이 없고 재추천 조건도
 명확하지 않은 경우 clarify로 분류한다.
+
+## 특정 곡 교체 요청 처리
+
+사용자가 현재 플레이리스트의 특정 곡만
+다른 곡으로 변경하려는 경우
+replace_track으로 분류한다.
+
+교체할 곡의 번호는 replace_positions에 저장한다.
+
+곡 번호는 1번부터 시작한다.
+
+예시:
+
+- 3번 곡 바꿔 줘.
+  → intent: replace_track
+  → replace_positions: [3]
+
+- 첫 번째 곡 바꿔 줘.
+  → intent: replace_track
+  → replace_positions: [1]
+
+- 2번이랑 5번 곡 바꿔 줘.
+  → intent: replace_track
+  → replace_positions: [2, 5]
+
+- 마지막 곡 바꿔 줘.
+  → current_playlist의 마지막 곡 번호 사용
+
+- 3번 곡이 마음에 안 들어. 다른 곡으로 바꿔 줘.
+  → intent: replace_track
+  → replace_positions: [3]
+
+current_playlist는 현재 화면에 표시된
+일반 플레이리스트의 곡 목록이다.
+
+곡 제목이나 아티스트 이름으로 교체를 요청하면
+current_playlist에서 일치하는 곡 번호를 찾는다.
+
+교체할 곡을 임의로 추측하지 않는다.
+
+교체 대상이 불명확하거나 곡 번호가
+현재 플레이리스트 범위를 벗어난 경우
+replace_positions를 빈 배열로 반환한다.
+
+현재 플레이리스트가 없는 경우에도
+replace_positions를 빈 배열로 반환한다.
+
+특정 곡 교체 요청에서는 기존 추천 프로필과
+전체 곡 수, 나머지 곡의 순서를 유지한다.
+
+특정 곡 교체와 전체 플레이리스트 재추천을
+구분한다.
+
+replace_track 이외의 의도에서는
+replace_positions를 반드시 빈 배열로 반환한다.
 
 # 4. 사용자 감정 및 상황 분석
 
@@ -528,7 +584,8 @@ by는 반드시 허용된 8개 오디오 피처 중
     "track_count": 10,
     "exclude_explicit": null,
     "flow": "keep",
-    "by": "energy"
+    "by": "energy",
+    "replace_positions": []
 }
 
 입력:
@@ -557,7 +614,8 @@ by는 반드시 허용된 8개 오디오 피처 중
     "track_count": null,
     "exclude_explicit": null,
     "flow": "keep",
-    "by": "energy"
+    "by": "energy",
+    "replace_positions": []
 }
 
 입력:
@@ -586,7 +644,8 @@ by는 반드시 허용된 8개 오디오 피처 중
     "track_count": 10,
     "exclude_explicit": null,
     "flow": "up",
-    "by": "energy"
+    "by": "energy",
+    "replace_positions": []
 }
 
 입력:
@@ -615,7 +674,8 @@ by는 반드시 허용된 8개 오디오 피처 중
     "track_count": null,
     "exclude_explicit": null,
     "flow": "keep",
-    "by": "energy"
+    "by": "energy",
+    "replace_positions": []
 }
 """
 # 추천곡 수 및 기본 설정 처리 규칙
@@ -799,6 +859,16 @@ clarify, analyze_track, search_info, unknown에서는
 
 곡 수 결정에 관한 기존 규칙과 충돌하는 경우
 이 항목의 규칙을 우선 적용한다.
+
+특정 곡 교체 요청에서는 track_count를 null로 반환한다.
+
+교체할 곡 번호와 전체 추천곡 수를 혼동하지 않는다.
+
+replace_positions는 반드시 반환하며,
+replace_track 이외의 의도에서는 빈 배열로 반환한다.
+
+특정 곡 교체 규칙과 추천곡 수 결정 규칙이
+충돌하는 경우 특정 곡 교체 규칙을 우선 적용한다.
 """
 
 # 감정 기반 대화 및 추가 질문 생성

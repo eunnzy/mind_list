@@ -193,7 +193,8 @@ def on_feedback(track_id: str, liked: bool):
     """좋아요/싫어요 상태를 저장한다.
 
     저장된 피드백은 다음 플레이리스트 추천에 반영한다.
-    즉시 곡 교체 기능은 아직 연동하지 않는다.
+    버튼 클릭만으로는 즉시 곡을 교체하지 않는다.
+    대화를 통한 특정 곡 교체는 AI Agent에서 처리한다.
     """
 
     if liked:
@@ -222,8 +223,46 @@ def apply_turn(turn, ctx, user_input: str):
     new_playlist = None
     has_recommendation = False
 
+    # 특정 곡 교체
+    if "replaced_tracks" in artifacts:
+
+        has_recommendation = True
+
+        # 기존 플레이리스트 제목 유지
+        playlist_title = (
+            S.playlist.title
+            if S.playlist is not None
+            else user_input
+        )
+
+        new_playlist = convert_playlist(
+            result=artifacts["playlist"],
+            reasons=artifacts.get("track_reasons", []),
+            profile=ctx.profile,
+            title=playlist_title,
+        )
+
+        # 교체하지 않은 곡의 기존 pinned 상태 유지
+        if (
+            new_playlist is not None
+            and S.playlist is not None
+            and "pinned" in S.playlist.tracks.columns
+        ):
+
+            pinned_map = dict(zip(
+                S.playlist.tracks["track_id"],
+                S.playlist.tracks["pinned"],
+            ))
+
+            new_playlist.tracks["pinned"] = (
+                new_playlist.tracks["track_id"]
+                .map(pinned_map)
+                .fillna(False)
+                .astype(bool)
+            )
+
     # 일반 플레이리스트 추천
-    if "playlist" in artifacts:
+    elif "playlist" in artifacts:
 
         has_recommendation = True
 
@@ -287,16 +326,36 @@ def handle_user_message(text: str):
 
         try:
 
-            # 현재 일반 플레이리스트의 곡 ID 수집
-            current_ids = set()
+            # 현재 플레이리스트 정보 초기화
+            current_ids = []
+            current_playlist = []
 
+            # 현재 일반 플레이리스트 정보 수집
             if (
                 S.playlist is not None
                 and S.playlist.source == "playlist"
             ):
-                current_ids = set(
-                    S.playlist.tracks["track_id"].tolist()
+
+                # 현재 화면의 곡 순서 유지
+                tracks = S.playlist.tracks
+
+                current_ids = (
+                    tracks["track_id"].astype(str).tolist()
                 )
+
+                # 곡 교체에 필요한 정보 수집
+                for position, (_, track) in enumerate(
+                    tracks.iterrows(),
+                    start=1
+                ):
+
+                    current_playlist.append({
+                        "position": position,
+                        "track_id": str(track["track_id"]),
+                        "track_name": str(track["track_name"]),
+                        "artists": str(track["artists"]),
+                        "why": str(track.get("why", "")),
+                    })
 
             # D → C → B → A → B → C
             turn, ctx = run_agent(
@@ -307,6 +366,7 @@ def handle_user_message(text: str):
                 liked=S.liked,
                 disliked=S.disliked,
                 current_ids=current_ids,
+                current_playlist=current_playlist,
             )
 
             # C → D
@@ -323,8 +383,6 @@ def handle_user_message(text: str):
                     "VS Code 터미널의 오류 내용을 확인해 주세요."
                 ),
             })
-
-
 
 def queue_prompt(text: str):
     S.pending = text

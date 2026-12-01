@@ -327,7 +327,8 @@ def generate_reasons(
     profile: RecommendationProfile,
     recommendation_result: dict,
     previous_response_id: str | None = None,
-    tool_outputs: list[dict] | None = None
+    tool_outputs: list[dict] | None = None,
+    replacement: bool = False,
 ) -> dict:
 
     tracks = recommendation_result.get("tracks", [])
@@ -344,6 +345,37 @@ def generate_reasons(
             "response_id": None
         }
 
+    # 기존 추천 이유 생성 프롬프트 유지
+    instructions = REASON_GENERATION_PROMPT
+
+    # 특정 곡 교체 전용 규칙 추가
+    if replacement:
+
+        instructions += """
+
+[11. 특정 곡 교체 추천 이유]
+
+현재 요청은 전체 플레이리스트 재추천이 아니라
+특정 곡만 교체하는 요청입니다.
+
+- replacement_result의 tracks에 포함된 곡만
+  추천 이유를 생성합니다.
+- Tool 실행 결과에 전체 플레이리스트가 포함되어 있어도
+  교체되지 않은 곡의 추천 이유는 생성하지 않습니다.
+- 기존 추천 프로필과 사용자 조건을 참고합니다.
+- 교체된 곡의 실제 오디오 피처를 활용합니다.
+- 교체된 곡마다 추천 이유를 1~2문장으로 작성합니다.
+- summary에는 특정 곡을 교체했다는 사실과
+  새로운 곡의 특징을 자연스럽게 설명합니다.
+- 전체 플레이리스트를 새로 추천했다고 표현하지 않습니다.
+- 교체 대상 곡의 track_id와 순서를 그대로 유지합니다.
+- track_reasons에는 교체된 곡만 포함합니다.
+- 기존 JSON 출력 형식을 유지합니다.
+
+다른 추천 이유 생성 규칙과 충돌하는 경우
+특정 곡 교체 규칙을 우선 적용합니다.
+"""
+
     # Function Calling 응답 체인 연결
     if previous_response_id is not None:
 
@@ -351,8 +383,23 @@ def generate_reasons(
             raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
 
         # 사용자 추천 프로필
+        input_data = {
+            "profile": asdict(profile),
+        }
+
+        # 교체된 곡의 정보만 별도로 전달
+        if replacement:
+            input_data["replacement_result"] = {
+                "tracks": tracks,
+                "count": len(tracks),
+                "target": recommendation_result.get("target", {}),
+                "replace_positions": recommendation_result.get(
+                    "replace_positions", []
+                ),
+            }
+
         profile_data = json.dumps(
-            {"profile": asdict(profile)},
+            input_data,
             ensure_ascii=False,
             allow_nan=False
         )
@@ -361,7 +408,7 @@ def generate_reasons(
         response = client.responses.create(
             model=OPENAI_MODEL,
             previous_response_id=previous_response_id,
-            instructions=REASON_GENERATION_PROMPT,
+            instructions=instructions,
             input=[
                 *tool_outputs,
                 {
@@ -388,9 +435,20 @@ def generate_reasons(
             "recommendation_result": recommendation_result
         }
 
+        # 단독 실행에서도 특정 곡 교체 지원
+        if replacement:
+            input_data["replacement_result"] = {
+                "tracks": tracks,
+                "count": len(tracks),
+                "target": recommendation_result.get("target", {}),
+                "replace_positions": recommendation_result.get(
+                    "replace_positions", []
+                ),
+            }
+
         response = client.responses.create(
             model=OPENAI_MODEL,
-            instructions=REASON_GENERATION_PROMPT,
+            instructions=instructions,
             input=(
                 "반드시 JSON 형식으로만 응답하세요.\n"
                 + json.dumps(
