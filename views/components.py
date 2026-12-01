@@ -150,7 +150,7 @@ def render_profile_editor(profile: Any, on_apply: Callable[[Any], None]) -> None
     (추천 엔진이 실제로 쓰는 값들. 감정·장르·아티스트는 엔진에 전달되지 않아 읽기 전용으로만 보여 준다)
     """
     # expander: 기본은 접혀 있고, 눌러서 펼친다
-    with st.expander("🧠 AI가 이렇게 이해했어요 — 직접 수정", expanded=False):
+    with st.expander("🎛 추천 조건 바꾸기", expanded=False):
         # AI 가 이해한 감정·상황 요약 (읽기 전용)
         info = [
             ("현재 감정", profile.current_emotion),
