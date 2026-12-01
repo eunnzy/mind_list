@@ -149,3 +149,59 @@ def level_range(feature: str, level: str, table: dict | None = None) -> tuple[fl
     table = table or load_feature_levels()
     band = table[feature][normalize_level(level)]
     return band["lo"], band["hi"]
+
+
+# ── 단계가 없는 피처 채우기 (조건부 중앙값) ─────────────────────────
+# AI는 사용자가 말한 피처만 단계를 고른다 (예: "잔잔한" → energy=low 하나).
+# 나머지를 전체 곡 중앙값으로 채우면 "에너지만 낮은 평범한 팝"이 목표가 되므로,
+# 주어진 단계에 맞는 곡들의 중앙값으로 채운다 (잔잔한 곡은 acousticness↑, loudness↓ …).
+MIN_MATCHED = 300   # 조건에 맞는 곡이 이보다 적으면, 주어진 피처 기준으로 가장 가까운 곡 이만큼을 사용
+
+
+@lru_cache(maxsize=2)
+def _reference_tracks() -> pd.DataFrame:
+    """조건부 중앙값을 계산할 기준 곡: 정제된 데이터셋(clean.csv) — scaler·단계값과 같은 기준."""
+    from machine_learning.data import load_clean
+    return to_feature_frame(load_clean())
+
+
+def fill_target(levels: Mapping[str, str], table: dict | None = None,
+                min_matched: int = MIN_MATCHED) -> dict[str, float]:
+    """단계 dict → 피처 8개 목표값 전부.
+
+    - 단계가 주어진 피처: `level_to_value()` 값 그대로
+    - 나머지: 주어진 단계 구간에 모두 들어가는 곡들의 중앙값
+      (그런 곡이 `min_matched`보다 적으면, 주어진 피처만으로 잰 거리가 가장 가까운 `min_matched`곡의 중앙값)
+    - 아무 단계도 없으면 전체 곡 중앙값
+
+        fill_target({"energy": "low"})
+        → energy 0.43, acousticness 0.57, loudness -9.7 … (전체 중앙값이면 acousticness 0.18, loudness -7.0)
+    """
+    table = table or load_feature_levels()
+    given = {f: normalize_level(lv) for f, lv in levels.items() if lv is not None}
+    unknown = [f for f in given if f not in FEATURES]
+    if unknown:
+        raise KeyError(f"모르는 피처: {unknown}")
+
+    ref = _reference_tracks()
+    if not given:
+        return {f: float(ref[f].median()) for f in FEATURES}
+
+    mask = np.ones(len(ref), dtype=bool)
+    for f, lv in given.items():
+        lo, hi = table[f][lv]["lo"], table[f][lv]["hi"]
+        mask &= (ref[f] >= lo).to_numpy() & (ref[f] <= hi).to_numpy()
+    matched = ref[mask]
+
+    if len(matched) < min_matched:
+        # 조건을 동시에 만족하는 곡이 적음 (예: energy very_high + acousticness very_high)
+        # → 주어진 피처만 표준화해서 목표값과 가까운 곡들로 대신
+        cols = list(given)
+        z = (ref[cols] - ref[cols].mean()) / ref[cols].std()
+        goal = (pd.Series({f: table[f][lv]["value"] for f, lv in given.items()}) - ref[cols].mean()) / ref[cols].std()
+        dist = ((z - goal) ** 2).sum(axis=1)
+        matched = ref.loc[dist.nsmallest(min_matched).index]
+
+    target = {f: float(matched[f].median()) for f in FEATURES}
+    target.update({f: float(table[f][lv]["value"]) for f, lv in given.items()})
+    return target
