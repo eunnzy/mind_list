@@ -61,10 +61,12 @@ def spotify_id(item: dict) -> str:
     return item["href"].rstrip("/").rsplit("/", 1)[-1]
 
 
-def find_artist(name: str, seed_track: str | None = None) -> dict | None:
+def find_artist(name: str, seed_track: str | None = None, max_candidates: int | None = None) -> dict | None:
     """이름이 정확히 같은(대소문자 무시) 아티스트.
 
     검색어는 3자 이상이어야 해서 'IU'·'V' 같은 이름은 대표곡(seed_track)으로 찾는다.
+    max_candidates: 동명이인을 앨범 수로 비교할 최대 인원 (실시간 조회용. 'nobody'처럼 흔한 이름은
+    수십 명이라 전부 비교하면 30초 넘게 걸림). None이면 전부 비교 (수집 스크립트용).
     """
     if seed_track:
         data = get("track/search", searchText=seed_track, size=50) or {}
@@ -74,6 +76,8 @@ def find_artist(name: str, seed_track: str | None = None) -> dict | None:
     exact = list({a["id"]: a for a in cands if a["name"].casefold() == name.casefold()}.values())
     if len(exact) <= 1:
         return exact[0] if exact else None
+    if max_candidates:
+        exact = exact[:max_candidates]   # 검색 결과는 관련도 순
     # 동명이인(예: EXO가 여러 명) → 앨범이 가장 많은 아티스트
     def n_albums(a: dict) -> int:
         return (get(f"artist/{a['id']}/album", size=50, page=0) or {}).get("totalElements", 0)
