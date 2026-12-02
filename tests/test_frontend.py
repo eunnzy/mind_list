@@ -144,6 +144,10 @@ def test_listen_opens_only_selected_player(run_app, playlist_reply, monkeypatch)
     calls = []
     real = youtube.playback_links
     monkeypatch.setattr(youtube, "playback_links", lambda *a, **k: calls.append(a) or real(*a, **{**k, "resolve": False}))
+    # 아래 '전체 재생' 영역의 YouTube 탭은 곡별 검색 링크를 미리 만든다(쿼터 사용 없음).
+    # 이 테스트는 곡 카드의 듣기 버튼만 보므로 그 영역의 호출은 세지 않는다.
+    from views import export as export_ui
+    monkeypatch.setattr(export_ui, "_youtube_track_list", lambda *a, **k: None)
     profile, result, reasons = playlist_reply
     at = send(run_app([make_reply(profile=profile, artifacts={"playlist": result, "track_reasons": reasons})]))
     tid = at.session_state["playlist"].tracks["track_id"].iloc[0]

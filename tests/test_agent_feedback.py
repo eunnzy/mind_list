@@ -258,8 +258,8 @@ def fake_service(monkeypatch):
             [{"type": "function_call_output"}],
             {
                 "playlist": {
-                    "tracks": [],
-                    "count": 0,
+                    "tracks": captured.get("test_tracks", []),
+                    "count": len(captured.get("test_tracks", [])),
                     "preferences": captured.get(
                         "test_preferences", {}
                     ),
@@ -395,6 +395,11 @@ def test_service_unknown_genre_preserves_profile(
         "genres": [],
         "unknown_genres": ["unknown-genre"],
     }
+    # 실제 엔진은 없는 장르를 요청받으면 장르 조건 없이 곡을 채워 돌려준다
+    # (곡이 0곡이면 '추천 실패'로 처리되어 장르 안내 대신 일반 실패 문구가 나온다)
+    fake_service["test_tracks"] = [
+        {"track_id": "x", "track_name": "곡", "artists": "가수", "energy": 0.5, "valence": 0.5}
+    ]
 
     turn, ctx = service.run_agent(
         text="unknown-genre 추천해 줘",
