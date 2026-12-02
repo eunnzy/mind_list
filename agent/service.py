@@ -237,9 +237,10 @@ def run_agent(
 
             if tracks:
                 track = tracks[0]
-                source = track.get("source")
 
-                if source == "dataset":
+                # 카탈로그 여부는 source가 아니라 in_catalog로 판단
+                # (보강 곡은 카탈로그 안에 있어도 source가 "reccobeats")
+                if lookup_result.get("in_catalog"):
                     result_text = (
                         f"요청하신 '{track['track_name']}'을 "
                         "찾았어요."
@@ -257,17 +258,13 @@ def run_agent(
                         }
                     ]
 
-                elif source == "reccobeats":
+                else:
+                    # 카탈로그에는 없고 ReccoBeats 실시간 조회로만 찾은 곡
                     result_text = (
                         f"요청하신 '{track['track_name']}'은 "
                         "현재 Mind List 음악 데이터에 없어요. "
                         "대신 해당 곡과 음악적 특성이 비슷한 "
                         "곡을 추천해 드릴까요?"
-                    )
-
-                else:
-                    result_text = (
-                        "요청하신 곡의 정보를 확인하지 못했어요."
                     )
 
             else:

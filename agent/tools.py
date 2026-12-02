@@ -79,12 +79,29 @@ RECOMMENDATION_TOOLS = [
 ]
 
 def request_track(track_name: str, artist: str | None = None) -> dict:
-    """B파트를 통해 사용자가 요청한 곡을 조회한다."""
-    return rank_external_tracks(
+    """B파트를 통해 사용자가 요청한 곡을 조회한다.
+
+    반환값에 in_catalog(카탈로그에 있는 곡인지)를 붙인다.
+    곡의 source 값으로는 구분할 수 없다: ReccoBeats로 보강한 곡은 카탈로그 안에 있어도
+    source가 "reccobeats"이다. 카탈로그 여부는 lookup_track의 status("catalog")로 판단한다.
+    """
+    from machine_learning.track_lookup import lookup_track
+
+    statuses = []
+
+    def _lookup(name, artist_name):
+        res = lookup_track(name, artist_name)
+        statuses.append(res.get("status"))
+        return res
+
+    result = rank_external_tracks(
         items=[{"track_name": track_name, "artist": artist}],
         levels={"energy": "mid"},
         n=1,
+        lookup=_lookup,
     )
+    result["in_catalog"] = bool(result.get("tracks")) and statuses[:1] == ["catalog"]
+    return result
 
 def resolve_recommendation_levels(
     profile: RecommendationProfile
