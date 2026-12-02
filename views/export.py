@@ -12,21 +12,22 @@ Spotify 로그인(OAuth)은 브라우저가 Spotify 를 거쳐 앱으로 '돌아
       플레이리스트 이름 → [로그인 후 만들기] → 만든 뒤 전체 재생 플레이어
       📋 로그인 없이: 링크 복사 → 데스크톱 앱에 붙여넣기 (접는 영역)
     ── 🔴 YouTube 탭 (YOUTUBE_API_KEY 필요) ─────────────────────
-      [YouTube 재생목록 만들기] → 전체 이어 재생 플레이어 + YouTube 에서 전체 재생 링크
+      [YouTube 재생목록 만들기] → 전체 이어 재생 플레이어 + YouTube에서 전체 재생 링크
       곡 목록: 각 곡을 누르면 그 곡의 YouTube 영상으로 이동
 
 [Spotify 로그인(OAuth) 흐름]
     1. 사용자가 [Spotify 로그인 후 만들기] 링크를 누른다.
        → 누르기 전에 _remember_for_login() 이 현재 세션 상태를 서버 메모리에 맡겨 두고,
          그 '보관함 번호'(state)를 로그인 주소에 붙여 둔다.
-    2. 새 탭에서 Spotify 로그인 · 동의.
+    2. 같은 탭에서 Spotify 로그인 · 동의.
     3. Spotify 가 앱 주소로 돌려보낸다: http://127.0.0.1:8501/?code=…&state=…
-       → 이 탭은 '새 세션'이라 session_state 가 비어 있다.
+       → 같은 탭이어도 페이지를 새로 불러온 '새 세션'이라 session_state 가 비어 있다.
     4. app.py 맨 앞에서 handle_oauth_callback() 이 주소의 state 로 보관함을 찾아 상태를 복원하고,
        code 를 토큰으로 바꾼 뒤 Spotify 플레이리스트를 만든다.
 """
 from __future__ import annotations
 
+import html
 import os
 import secrets   # 추측할 수 없는 무작위 문자열(state) 생성용
 import time
@@ -50,6 +51,11 @@ if not log.handlers:   # Streamlit 은 자기 로거만 설정하므로, 이 로
 # 로그인하러 갈 때 맡겨 둘 세션 상태 키들 (돌아오면 이 값들로 화면을 복원한다)
 SNAPSHOT_KEYS = ["messages", "response_id", "playlist", "profile", "liked", "disliked", "length"]
 PENDING_TTL = 15 * 60   # 맡겨 둔 상태의 보관 시간: 15분 (그 안에 로그인하고 돌아와야 한다)
+
+# 브랜드 색 (Spotify 로고의 초록 · YouTube 로고의 빨강)
+SPOTIFY_GREEN = "#1ED760"
+SPOTIFY_GREEN_HOVER = "#1AA34A"   # 마우스를 올렸을 때 조금 어둡게
+YOUTUBE_RED = "#FF0000"
 
 
 # 키가 없을 때 꺼지는 기능 (사용자 화면에는 안내하지 않고 터미널 로그로만 알린다)
@@ -175,7 +181,7 @@ def _spotify_tab(tracks: pd.DataFrame, default_name: str) -> None:
         # ① 지금 곡 목록으로 이미 만들었음 → 전체 재생 플레이어 + 열기 링크
         st.success("내 Spotify 계정에 만든 플레이리스트예요. 아래 플레이어에서 들을 수 있어요.")
         st.iframe(spotify_export.playlist_embed_url(done["id"]), height=380)
-        st.link_button("🟢 Spotify 앱에서 열기", done["url"], width="stretch")
+        _spotify_button("Spotify 앱에서 열기", done["url"], same_tab=False)
         _copy_links_expander(tracks)
         return
 
@@ -201,14 +207,46 @@ def _spotify_create(name: str, tracks: pd.DataFrame) -> None:
         st.button("Spotify 플레이리스트 만들기", width="stretch", disabled=True, key="spotify_create_blocked")
     elif S.get("spotify_token"):
         # ③ 이 탭에서 이미 로그인함 → 버튼 한 번으로 바로 생성
-        if st.button("Spotify 플레이리스트 만들기", width="stretch", type="primary"):
+        # st.button 은 색을 정할 수 없어서, key 로 생기는 .st-key-spotify_create 에 CSS 로 Spotify 초록을 입힌다
+        st.html(
+            "<style>"
+            f".st-key-spotify_create button{{background:{SPOTIFY_GREEN};border-color:{SPOTIFY_GREEN};color:#000;}}"
+            f".st-key-spotify_create button:hover,.st-key-spotify_create button:active"
+            f"{{background:{SPOTIFY_GREEN_HOVER};border-color:{SPOTIFY_GREEN_HOVER};color:#000;}}"
+            "</style>"
+        )
+        if st.button("Spotify 플레이리스트 만들기", width="stretch", type="primary", key="spotify_create"):
             with st.spinner("Spotify 에 만드는 중..."):
                 _create_spotify(name, tracks)
             st.rerun()   # 결과(①)를 바로 보여 주기 위해 다시 실행
     else:
-        # ④ 아직 로그인 안 함 → 로그인 링크 (누르면 새 탭에서 Spotify 로그인)
+        # ④ 아직 로그인 안 함 → 로그인 링크 (같은 탭에서 Spotify 로그인 후 이 탭으로 돌아온다)
         url = spotify_export.authorize_url(_remember_for_login(name))
-        st.link_button("Spotify 로그인 후 플레이리스트 만들기", url, width="stretch", type="primary")
+        _spotify_button("Spotify 로그인 후 플레이리스트 만들기", url, same_tab=True)
+
+
+def _spotify_button(label: str, url: str, same_tab: bool) -> None:
+    """Spotify 초록 링크 버튼.
+
+    st.link_button 은 색을 정할 수 없고 항상 새 탭으로 열린다. 그래서 HTML 링크를 버튼처럼 꾸민다.
+    - same_tab=True : 로그인처럼 현재 탭에서 이동 (새 탭이면 로그인 후 Mind List 탭이 2개가 된다)
+    - same_tab=False: Spotify 앱·웹처럼 Mind List 를 그대로 두고 새 탭으로 연다
+    target 을 직접 준 링크는 Streamlit 이 그 값을 그대로 쓴다.
+    """
+    target = 'target="_self"' if same_tab else 'target="_blank" rel="noopener noreferrer"'
+    st.markdown(
+        "<style>"
+        ".spotify-btn{display:flex;align-items:center;justify-content:center;width:100%;"
+        "min-height:2.5rem;padding:0.25rem 0.75rem;border-radius:0.5rem;box-sizing:border-box;"
+        "margin-bottom:1rem;"   # 마크다운 요소는 아래 여백이 거의 없어서, 다음 요소와 붙어 보이지 않게 띄운다
+        f"background:{SPOTIFY_GREEN};border:1px solid {SPOTIFY_GREEN};color:#000 !important;"
+        "text-decoration:none !important;font-weight:400;line-height:1.6;}"
+        f".spotify-btn:hover{{background:{SPOTIFY_GREEN_HOVER};border-color:{SPOTIFY_GREEN_HOVER};}}"
+        "</style>"
+        f'<a class="spotify-btn" href="{html.escape(url, quote=True)}" {target}>'
+        f"{html.escape(label)}</a>",
+        unsafe_allow_html=True,
+    )
 
 
 def _copy_links_expander(tracks: pd.DataFrame, expanded: bool = False) -> None:
@@ -254,7 +292,7 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
         # 이미 만든 재생목록이 지금 곡 목록과 같으면: 전체 재생 플레이어 + 곡별 영상 링크
         pl: youtube.YouTubePlaylist = done["playlist"]
         st.iframe(pl.embed_url, height=320)
-        st.link_button("🔴 YouTube 에서 전체 재생", pl.watch_url, width="stretch")
+        st.link_button("YouTube에서 전체 재생", pl.watch_url, width="stretch")
         if pl.quota_exceeded:
             # 일부 곡을 찾는 도중 쿼터가 바닥남 → 못 찾은 곡은 검색 결과(🔎)로 열린다
             st.warning(youtube.QUOTA_MESSAGE)
@@ -264,10 +302,10 @@ def _youtube_tab(tracks: pd.DataFrame) -> None:
         return
 
     # (참고) 곡당 쿼터 100 → 하루 약 6번. 사용자 화면에는 보여 주지 않는다.
-    st.caption("플레이리스트를 YouTube로 들어 보세요.")
+    st.caption("플레이리스트를 YouTube에서 들어 보세요.")
     if st.button("YouTube 재생목록 만들기", width="stretch", type="primary"):
         # 곡마다 YouTube 검색 → 하루 한도가 있으므로 버튼을 눌렀을 때만 실행
-        with st.spinner("YouTube 에서 곡을 찾는 중..."):
+        with st.spinner("YouTube에서 곡을 찾는 중..."):
             pl = youtube.resolve_playlist(list(zip(tracks["track_name"], tracks["artists"])))
         if pl and pl.video_ids:
             S.youtube_export = {"playlist": pl, "sig": _signature(tracks)}
@@ -291,9 +329,19 @@ def render_playback(tracks: pd.DataFrame, default_name: str) -> None:
         if not (S.export_error == spotify_export.QUOTA_MESSAGE and spotify_export.quota_remaining()):
             st.error(S.export_error)
         S.export_error = None   # 한 번 보여 주고(또는 생략하고) 지운다 (계속 남아 있지 않게)
-    # st.tabs: 탭 이름 목록을 주면 탭마다 그릴 영역(with 블록)을 돌려준다
-    tab_spotify, tab_youtube = st.tabs(["🟢 Spotify", "🔴 YouTube"])
-    with tab_spotify:
-        _spotify_tab(tracks, default_name)
-    with tab_youtube:
-        _youtube_tab(tracks)
+    # 탭 이름 앞 동그라미: 이모지(🟢🔴)는 색을 바꿀 수 없어서 CSS 로 브랜드 색 원을 그린다
+    st.html(
+        "<style>"
+        ".st-key-playback_tabs [data-testid='stTab'] p::before{content:'';display:inline-block;"
+        "width:0.75em;height:0.75em;border-radius:50%;margin-right:0.4em;vertical-align:-0.05em;}"
+        f".st-key-playback_tabs [data-testid='stTab']:nth-child(1) p::before{{background:{SPOTIFY_GREEN};}}"
+        f".st-key-playback_tabs [data-testid='stTab']:nth-child(2) p::before{{background:{YOUTUBE_RED};}}"
+        "</style>"
+    )
+    with st.container(key="playback_tabs"):
+        # st.tabs: 탭 이름 목록을 주면 탭마다 그릴 영역(with 블록)을 돌려준다
+        tab_spotify, tab_youtube = st.tabs(["Spotify", "YouTube"])
+        with tab_spotify:
+            _spotify_tab(tracks, default_name)
+        with tab_youtube:
+            _youtube_tab(tracks)

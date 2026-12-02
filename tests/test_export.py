@@ -145,6 +145,66 @@ def test_403_explains_user_management(spotify):
         sx.create_playlist(TOKEN, "이름", ["a"])
 
 
+def test_403_premium_required(spotify):
+    """앱 주인 계정에 Premium 이 없을 때: 계정 등록이 아니라 Premium 안내 + Spotify 원문."""
+    text = "Active premium subscription required for the owner of the app."
+    spotify.respond(FakeResponse(403, text=text))
+    with pytest.raises(sx.SpotifyExportError) as e:
+        sx.create_playlist(TOKEN, "이름", ["a"])
+    msg = str(e.value)
+    assert "Premium 구독이 필요해요" in msg and "User Management" not in msg
+    assert msg.split("  \n") == ["플레이리스트 생성 실패 (403)", msg.split("  \n")[1], text]   # 3줄
+
+
+# ── Spotify 버튼: 로그인은 같은 탭, 앱에서 열기는 새 탭 ───────────────
+
+def login_button_page():
+    """로그인 전 상태의 [Spotify 로그인 후 플레이리스트 만들기] 버튼만 그린다."""
+    import pandas as pd
+    from views import export
+    export._spotify_create("이름", pd.DataFrame({"track_id": ["a"]}))
+
+
+def open_in_app_page():
+    """플레이리스트를 이미 만든 상태(①)의 Spotify 탭을 그린다 → [Spotify 앱에서 열기]."""
+    import pandas as pd
+    import streamlit as st
+    from views import export
+    tracks = pd.DataFrame({"track_id": ["a"]})
+    st.session_state.spotify_export = {"id": "pl1", "url": "https://open.spotify.com/playlist/pl1",
+                                       "sig": export._signature(tracks)}
+    export._spotify_tab(tracks, "이름")
+
+
+def _anchor_html(page) -> str:
+    """페이지를 실행하고 Spotify 초록 버튼(<a class="spotify-btn">)이 든 마크다운을 돌려준다."""
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_function(page, default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    found = [m.value for m in at.markdown if "spotify-btn" in m.value and "<a " in m.value]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def test_login_button_opens_in_same_tab(monkeypatch):
+    """st.link_button 은 항상 새 탭이라 로그인 후 Mind List 탭이 2개가 된다 → 같은 탭(_self) 링크여야 한다."""
+    monkeypatch.setattr(sx, "_quota_blocked_until", 0.0)
+    monkeypatch.setattr(sx, "SPOTIFY_CLIENT_ID", "cid")
+    monkeypatch.setattr(sx, "SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8501/")
+    html = _anchor_html(login_button_page)
+    assert 'target="_self"' in html and "_blank" not in html
+    assert 'href="https://accounts.spotify.com/authorize?' in html
+
+
+def test_open_in_app_button_opens_new_tab():
+    """Spotify 로 넘어가도 Mind List 는 남아 있어야 한다 → 새 탭(_blank) + noopener."""
+    html = _anchor_html(open_in_app_page)
+    assert 'target="_blank"' in html and 'rel="noopener noreferrer"' in html
+    assert 'href="https://open.spotify.com/playlist/pl1"' in html
+
+
 def test_ensure_fresh(monkeypatch):
     fresh = {"access_token": "t", "refresh_token": "r", "expires_at": time.time() + 3600}
     assert sx.ensure_fresh(fresh) is fresh                       # 아직 남았으면 그대로
