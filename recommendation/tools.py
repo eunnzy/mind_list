@@ -151,7 +151,7 @@ def find_similar_tracks(
             "source": source,   # dataset / reccobeats (reccobeats = 데이터셋에 없어서 실시간으로 분석값을 받아온 곡)
             "region": seed_reg,                                     # korean / japanese / … / global / None
             "region_name": REGION_NAMES.get(seed_reg, "알 수 없음"),  # 한국 / 일본 / … (화면·추천 이유용)
-            "situations": track_situations(seed_row)["probs"],       # 상황 분류 모델 확률 (새 곡은 그 자리에서 예측)
+            **_situation_fields(seed_row),                            # 상황 분류 모델 (새 곡은 그 자리에서 예측)
         },
         "count": len(tracks),
         "tracks": tracks,
@@ -362,6 +362,12 @@ def _level_of(percentile: float) -> str:
     return LEVELS[-1]
 
 
+def _situation_fields(track) -> dict:
+    """곡이 가장 어울리는 상황 (확률은 답변에 쓰지 않도록 넣지 않는다)."""
+    fit = track_situations(track)
+    return {"best_situation": fit["best"], "best_situation_name": fit["name"]}
+
+
 def analyze_track(
     track_name: str,
     artist: str | None = None,
@@ -378,8 +384,8 @@ def analyze_track(
       cluster_name  분위기 군집 이름 (K-means)
       features      피처별 {value, percentile, level}
       highlights    두드러지는 특징 (최대 4개)
-      situations    상황별 적합 확률 {"sleep", "study", "party", "chill": 0~1} (A팀 상황 분류 모델)
-      best_situation 가장 어울리는 상황 (확률 0.5 이상일 때만, 아니면 None)
+      best_situation       가장 어울리는 상황 sleep/study/party/chill (A팀 상황 분류 모델, 뚜렷하지 않으면 None)
+      best_situation_name  그 상황의 한글 이름 (수면 / 공부·집중 / 파티 / 휴식, 없으면 None)
       summary       한 줄 설명
     """
     cat = _load_resources()[0] if catalog is None else catalog
@@ -457,8 +463,7 @@ def analyze_track(
             "explicit": bool(row.get("explicit", False)),
         },
         "cluster_name": cluster,
-        "situations": fit["probs"],
-        "best_situation": fit["best"],
+        **_situation_fields(row),
         "features": features,
         "highlights": highlights,
         "summary": summary,

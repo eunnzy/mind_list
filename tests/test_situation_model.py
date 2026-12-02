@@ -93,10 +93,12 @@ def test_analyze_track_has_situation_fit():
     """곡 분석 결과에 상황 적합도가 들어가고, 0.5 이상인 상황이 있으면 요약에도 나온다."""
     from recommendation.tools import analyze_track
     sleepy = analyze_track("Steps into a dream", "Caelando")
-    assert set(sleepy["situations"]) == set(SITUATIONS)
-    assert sleepy["best_situation"] == "sleep" and "잠들기 전에 듣기 좋은 곡입니다" in sleepy["summary"]
+    assert sleepy["best_situation"] == "sleep" and sleepy["best_situation_name"] == "수면"
+    assert "잠들기 전에 듣기 좋은 곡입니다" in sleepy["summary"]
+    assert "situations" not in sleepy                              # 확률은 답변용 결과에 넣지 않음
     pop = analyze_track("Perfect", "Ed Sheeran")
-    assert pop["best_situation"] is None and "듣기 좋은 곡입니다" not in pop["summary"]
+    assert pop["best_situation"] is None and pop["best_situation_name"] is None
+    assert "듣기 좋은 곡입니다" not in pop["summary"]
 
 
 @need_models
@@ -129,8 +131,7 @@ def test_analyze_new_track_predicts_on_the_fly(monkeypatch):
     r = analyze_track("Zzq Night Piano", "Zzq Artist")
     assert r["found"] and r["source"] == "reccobeats"
     assert r["cluster_name"] in CLUSTER_NAMES                      # K-means가 새 곡의 군집을 예측
-    assert set(r["situations"]) == set(SITUATIONS)                 # 상황 분류 모델이 새 곡의 확률을 예측
-    assert r["situations"]["sleep"] > r["situations"]["party"]
+    assert r["best_situation"] == "sleep" and r["best_situation_name"] == "수면"   # 상황 분류 모델이 새 곡을 예측
     assert r["track"]["album_name"] == "" and r["track"]["genres"] == []
 
 
@@ -142,7 +143,7 @@ def test_similar_to_new_track_has_predictions(monkeypatch):
     r = find_similar_tracks("Zzq Night Piano", "Zzq Artist", n=5)
     q = r["query"]
     assert r["found"] and q["source"] == "reccobeats" and q["cluster_name"]
-    assert set(q["situations"]) == set(SITUATIONS) and r["count"] == 5
+    assert q["best_situation"] == "sleep" and r["count"] == 5
 
 
 @need_models

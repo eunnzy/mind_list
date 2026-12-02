@@ -59,8 +59,9 @@ RECOMMENDATION_TOOLS = [
         "type": "function",
         "name": "analyze_track",
         "description": ("특정 곡의 분위기와 오디오 피처를 분석한다. "
-                        "결과의 situations는 수면·공부·파티·휴식 상황에 어울릴 확률(0~1)이므로 "
-                        "'이 곡 공부할 때 듣기 좋아?' 같은 질문에는 이 값으로 답한다. "
+                        "결과의 best_situation_name은 이 곡이 가장 잘 어울리는 상황(수면·공부·집중·파티·휴식)이다. "
+                        "'이 곡 공부할 때 듣기 좋아?' 같은 질문에는 이 값으로 답하고 확률이나 퍼센트는 말하지 않는다. "
+                        "null이면 특정 상황에 두드러지게 어울리는 곡은 아니라고 답한다. "
                         "source가 reccobeats면 기본 데이터에 없는 곡을 실시간으로 분석·예측한 결과임을 함께 알린다."),
         "parameters": {
             "type": "object",

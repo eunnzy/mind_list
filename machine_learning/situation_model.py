@@ -20,6 +20,7 @@ SITUATION_MODEL_PATH = MODELS_DIR / "situation_model.pkl"
 RANDOM_STATE = 42
 # 곡 분석에서 "~에 잘 어울린다"고 말하는 기준 확률
 FIT_THRESHOLD = 0.5
+SITUATION_NAMES = {"sleep": "수면", "study": "공부·집중", "party": "파티", "chill": "휴식"}
 SITUATION_PHRASES = {"sleep": "잠들기 전에", "study": "공부·집중할 때", "party": "파티에서", "chill": "쉴 때"}
 
 
@@ -68,7 +69,8 @@ def situation_probs(track) -> dict:
 def track_situations(track) -> dict:
     """곡 분석용 상황 적합도. 카탈로그의 p_* 칸을 쓰고, 없으면 모델로 예측. 모델이 없으면 빈 결과.
 
-    반환: {"probs": {"sleep": 0.03, …}, "best": "study" 또는 None, "phrase": "공부·집중할 때" 또는 None}
+    반환: {"probs": {"sleep": 0.03, …}, "best": "study" 또는 None, "name": "공부·집중" 또는 None,
+           "phrase": "공부·집중할 때" 또는 None}
     best는 가장 높은 확률이 FIT_THRESHOLD 이상일 때만."""
     try:
         probs = {s: round(float(track[PROB_COLUMNS[s]]), 4) for s in SITUATIONS}
@@ -78,8 +80,8 @@ def track_situations(track) -> dict:
         try:
             probs = situation_probs(track)
         except FileNotFoundError:
-            return {"probs": {}, "best": None, "phrase": None}
+            return {"probs": {}, "best": None, "name": None, "phrase": None}
     best = max(probs, key=probs.get)
     if probs[best] < FIT_THRESHOLD:
         best = None
-    return {"probs": probs, "best": best, "phrase": SITUATION_PHRASES.get(best)}
+    return {"probs": probs, "best": best, "name": SITUATION_NAMES.get(best), "phrase": SITUATION_PHRASES.get(best)}

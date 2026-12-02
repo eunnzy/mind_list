@@ -49,13 +49,14 @@ score = (1 - SITUATION_WEIGHT) × 기존 점수 + SITUATION_WEIGHT × p_<상황>
 사용자: "Save Your Tears 파티에서 틀기 좋아?"
 → C: 의도 analyze_track → OpenAI가 analyze_track 도구 호출
 → B: recommendation/tools.analyze_track → A: track_situations(곡)
-→ 결과: "situations": {"sleep": 0.02, "study": 0.00, "party": 0.80, "chill": 0.14}, "best_situation": "party"
+→ 결과: "best_situation": "party", "best_situation_name": "파티"
         summary 끝에 "파티에서 듣기 좋은 곡입니다."
-→ OpenAI가 이 확률로 답변
+→ OpenAI가 이 상황으로 답변 (확률·퍼센트는 말하지 않음)
 ```
 - `track_situations(track)`: 카탈로그의 `p_*` 칸을 쓰고, 없으면(ReccoBeats 곡 등) 모델로 바로 예측
 - `best_situation`은 가장 높은 확률이 0.5(`FIT_THRESHOLD`) 이상일 때만. 아니면 None이고 요약에도 넣지 않는다
-- 예: Steps into a dream → sleep 0.95 / Intro : JANE with FKJ → study 0.88 / Perfect(Ed Sheeran) → 모두 0.5 미만
+- 확률 숫자는 도구 결과에 넣지 않는다. "파티 80%"처럼 답하면 정확한 수치로 오해하기 쉬워서, 상황 이름만 준다
+- 예: Steps into a dream → 수면 / Intro : JANE with FKJ → 공부·집중 / Perfect(Ed Sheeran) → 없음 (내부 확률 0.95 / 0.88 / 모두 0.5 미만)
 
 ## 3-2. 데이터셋에 없는 곡: 그 자리에서 예측
 
@@ -67,11 +68,11 @@ score = (1 - SITUATION_WEIGHT) × 기존 점수 + SITUATION_WEIGHT × p_<상황>
 → B analyze_track: 카탈로그에 없음 → A lookup_track
 → ReccoBeats: 8개 특성값
 → K-means.predict → cluster_name "고요한 연주곡"            (군집 예측)
-→ 상황 분류 모델.predict_proba → sleep 0.76 …              (상황 분류 예측)
+→ 상황 분류 모델.predict_proba → 가장 어울리는 상황 "수면"    (상황 분류 예측)
 → 결과 source: "reccobeats", summary "… 잠들기 전에 듣기 좋은 곡입니다."
 ```
 - `analyze_track`: 카탈로그에 없으면 `lookup_track`(ReccoBeats)으로 이어서 분석. 결과에 `source` 추가
-- `find_similar_tracks`: 결과 `query`에 기준 곡의 `situations` 추가 (새 곡이면 그 자리에서 예측)
+- `find_similar_tracks`: 결과 `query`에 기준 곡의 `best_situation`, `best_situation_name` 추가 (새 곡이면 그 자리에서 예측)
 - ReccoBeats에도 없으면 `found: False`와 안내 문구 (`status`: not_found / ambiguous / error)
 - ReccoBeats 조회는 요청당 약 0.7초. 장르 정보가 없어서 `genres`는 빈 목록
 
