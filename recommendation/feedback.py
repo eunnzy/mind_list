@@ -43,6 +43,15 @@ def get_catalog() -> pd.DataFrame:
     return load_catalog()
 
 
+def _target_cluster(target: dict) -> str | None:
+    '''목표가 속한 K-means 군집 이름. 모델 파일이 없으면 None.'''
+    try:
+        from machine_learning.clusters import predict_cluster
+        return predict_cluster(target)["name"]
+    except FileNotFoundError:
+        return None
+
+
 def _to_records(df: pd.DataFrame) -> list:
     '''곡 표를 TRACK_COLUMNS 만 골라 JSON 으로 바꿀 수 있는 dict 리스트로 반환합니다.'''
     cols = [c for c in TRACK_COLUMNS if c in df.columns]
@@ -255,6 +264,7 @@ def recommend_with_feedback(
     return {
         "levels": levels,
         "target": {k: float(v) for k, v in profile["target"].items()},
+        "target_cluster": _target_cluster(profile["target"]),
         "count": len(final),
         "tracks": _to_records(final),
         "liked_ids": liked,
