@@ -278,6 +278,20 @@ _LISTEN_CSS = (
     "</style>"
 )
 
+# 누른 👍/👎 버튼: 앱 강조색(진한 빨강) 대신 연한 색으로. 누르면 type="primary" 가 되는 버튼을 key(like_/dis_)로 찾는다.
+_FEEDBACK_CSS = (
+    "<style>"
+    "[class*='st-key-like_'] button[data-testid='stBaseButton-primary']"
+    "{background:#E8F8EE;border:1px solid #1ED760;color:inherit;}"
+    "[class*='st-key-like_'] button[data-testid='stBaseButton-primary']:hover"
+    "{background:#D3F3DF;border-color:#1AA34A;color:inherit;}"
+    "[class*='st-key-dis_'] button[data-testid='stBaseButton-primary']"
+    "{background:#FDECEC;border:1px solid #F28B82;color:inherit;}"
+    "[class*='st-key-dis_'] button[data-testid='stBaseButton-primary']:hover"
+    "{background:#FAD9D7;border-color:#E06055;color:inherit;}"
+    "</style>"
+)
+
 
 def _listen_choice(key: str) -> str | None:
     """[Spotify에서 듣기] [YouTube에서 듣기] 선택 버튼. 고른 값("Spotify"/"YouTube") 또는 None(닫힘).
@@ -328,7 +342,7 @@ def render_track_cards(tracks: pd.DataFrame, liked: set[str], disliked: set[str]
             mood_name(분위기 군집 이름), energy, valence
       선택: why(추천 이유 문장)
     """
-    st.html(_LISTEN_CSS)   # 듣기 버튼 색 (카드마다가 아니라 한 번만)
+    st.html(_LISTEN_CSS + _FEEDBACK_CSS)   # 듣기·👍👎 버튼 색 (카드마다가 아니라 한 번만)
     # 앨범 사진 등을 한 번에(병렬로) 가져온다. 캐시되어 두 번째부터는 즉시.
     metas = track_meta(tuple(tracks["track_id"]))
     for _, r in tracks.iterrows():
