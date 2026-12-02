@@ -14,6 +14,7 @@ IntentType = Literal[
     "reroll_playlist",      # 기존 조건으로 다시 추천
     "replace_track",        # 특정 곡 교체
     "find_similar_tracks",   # 유사곡 추천
+    "request_track",        # 특정 곡 자체 요청
     "analyze_track",        # 곡 분석
     "search_info",          # 음악 정보 검색
     "clarify",              # 추가 질문 및 감정 기반 대화
@@ -100,3 +101,7 @@ class IntentAnalysis(BaseModel):
 
     # 교체할 곡 번호 (1번부터 시작)
     replace_positions: list[int]
+
+    # 특정 곡 요청 정보
+    track_name: str | None = None
+    artist: str | None = None

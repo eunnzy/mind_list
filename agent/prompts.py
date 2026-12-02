@@ -26,6 +26,7 @@ INTENT_ANALYSIS_PROMPT = """
 - recommend_playlist: 감정, 상황, 분위기에 맞는 플레이리스트 추천
 - reroll_playlist: 기존 추천 조건을 유지하면서 새로운 곡 추천
 - find_similar_tracks: 특정 음악과 비슷한 음악 추천
+- request_track: 특정 곡 자체를 추천받거나 듣고 싶은 요청
 - analyze_track: 특정 음악의 특성 및 분위기 분석
 - search_info: 음악 및 아티스트 관련 정보 검색
 - clarify: 감정 기반 대화 또는 추가 질문이 필요한 요청
@@ -453,6 +454,31 @@ allow_explicit과 exclude_explicit은 반대 의미이다.
 - situation: 파티
 - reference_situation: party
 - 공부에 해당하는 기존 조건을 강제로 유지하지 않음
+
+## 특정 곡 요청 처리
+
+- 특정 곡 자체를 추천받거나 듣고 싶은 요청은
+  request_track으로 분류한다.
+- 요청한 곡 제목은 track_name에 저장한다.
+- 아티스트 이름은 artist에 저장한다.
+- 확인되지 않은 곡 제목이나 아티스트는 추측하지 않고
+  null로 반환한다.
+- 특정 곡과 비슷한 음악을 요청하면
+  find_similar_tracks로 분류한다.
+- 특정 아티스트의 여러 곡을 추천받는 요청은
+  recommend_playlist로 분류한다.
+- 현재 플레이리스트의 곡 교체 요청은
+  기존 replace_track 규칙을 유지한다.
+
+## 유사곡 추천 제안에 대한 후속 응답
+
+- 직전 응답에서 특정 곡을 찾을 수 없어
+  유사곡 추천을 제안했고 사용자가 동의한 경우
+  find_similar_tracks로 분류한다.
+- 이전 대화에서 제안의 기준이 된 곡 제목과
+  아티스트를 유지한다.
+- 사용자가 거절하면 유사곡 추천을 실행하지 않는다.
+- 사용자가 새로운 요청을 하면 현재 요청을 우선한다.
 
 ## 음악 정보 및 곡 관련 후속 요청
 

@@ -19,6 +19,7 @@ AI Agent의 전체 실행 흐름을 관리한다.
 import json
 from dataclasses import dataclass, asdict
 
+from recommendation.tools import rank_external_tracks
 from agent.config import client, OPENAI_MODEL
 from agent.intent_analyzer import analyze_intent
 from agent.profile_builder import RecommendationProfile, build_profile
@@ -210,6 +211,90 @@ def run_agent(
 
             result_response_id = clarification_response.id
 
+    elif analysis.intent == "request_track":
+
+        if not analysis.track_name:
+            result_text = "찾으시는 곡의 제목을 알려주세요."
+
+        else:
+            # B파트를 통한 내부 및 외부 곡 조회
+            lookup_result = rank_external_tracks(
+                items=[
+                    {
+                        "track_name": analysis.track_name,
+                        "artist": analysis.artist,
+                    }
+                ],
+                levels={"energy": "mid"},
+                n=1,
+            )
+
+            tracks = lookup_result.get("tracks", [])
+
+            if tracks:
+                track = tracks[0]
+                source = track.get("source")
+
+                if source == "dataset":
+                    result_text = (
+                        f"요청하신 '{track['track_name']}'을 "
+                        "찾았어요."
+                    )
+
+                    artifacts["playlist"] = {
+                        "count": 1,
+                        "tracks": [track],
+                    }
+
+                    artifacts["track_reasons"] = [
+                        {
+                            "track_id": track["track_id"],
+                            "why": "사용자가 직접 요청한 곡입니다.",
+                        }
+                    ]
+
+                elif source == "reccobeats":
+                    result_text = (
+                        f"요청하신 '{track['track_name']}'은 "
+                        "현재 Mind List 음악 데이터에 없어요. "
+                        "대신 해당 곡과 음악적 특성이 비슷한 "
+                        "곡을 추천해 드릴까요?"
+                    )
+
+                else:
+                    result_text = (
+                        "요청하신 곡의 정보를 확인하지 못했어요."
+                    )
+
+            else:
+                unresolved = lookup_result.get("unresolved", [])
+                failure = unresolved[0] if unresolved else {}
+
+                result_text = (
+                    failure.get("message")
+                    or "요청하신 곡을 찾지 못했어요."
+                )
+
+        # 특정 곡 요청 결과를 다음 대화에 연결
+        track_response = client.responses.create(
+            model=OPENAI_MODEL,
+            previous_response_id=response_id,
+            instructions="제공된 안내 메시지를 그대로 반환한다.",
+            input=json.dumps(
+                {
+                    "user_input": text,
+                    "track_name": analysis.track_name,
+                    "artist": analysis.artist,
+                    "message": result_text,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            ),
+            text={"format": {"type": "text"}},
+        )
+
+        result_response_id = track_response.id
+
     elif analysis.intent == "clarify":
 
         # 추가 질문에 필요한 사용자 상태
@@ -313,11 +398,24 @@ def run_agent(
             != set(execution_profile.preferred_artists)
         )
 
+        tool_input = text
+
+        # 유사곡 추천 시 기준 곡 정보 전달
+        if tool_name == "find_similar_tracks" and analysis.track_name:
+            tool_input = json.dumps(
+                {
+                    "user_input": text,
+                    "track_name": analysis.track_name,
+                    "artist": analysis.artist,
+                },
+                ensure_ascii=False,
+            )
+
         # 이전 대화를 연결하여 Function Calling 요청
         response = client.responses.create(
             model=OPENAI_MODEL,
             previous_response_id=response_id,
-            input=text,
+            input=tool_input,
             tools=RECOMMENDATION_TOOLS,
             tool_choice={
                 "type": "function",
@@ -555,7 +653,7 @@ def run_agent(
                 )
 
                 result_text = reasons["summary"]
-                                # 요청한 곡 수보다 추천 결과가 부족한 경우 안내
+                # 요청한 곡 수보다 추천 결과가 부족한 경우 안내
                 requested_count = execution_profile.length
                 actual_count = len(
                     recommendation_result.get("tracks", [])
