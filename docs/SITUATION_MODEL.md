@@ -41,6 +41,22 @@ score = (1 - SITUATION_WEIGHT) × 기존 점수 + SITUATION_WEIGHT × p_<상황>
 - 상황 전달: C `agent/tools.py`(`profile.reference_situation`) → B `safe.py` → `feedback.py` → `scoring.py`
 - `situation_weight=0`(호출별) 또는 `SITUATION_WEIGHT = 0`(전체)이면 기존과 같다
 
+## 3-1. 곡 분석 도구에서 직접 사용 (OpenAI Custom Tool `analyze_track`)
+
+추천 점수(간접)뿐 아니라, AI 에이전트가 곡 분석 도구를 부를 때 분류 모델 결과를 직접 받는다.
+
+```
+사용자: "Save Your Tears 파티에서 틀기 좋아?"
+→ C: 의도 analyze_track → OpenAI가 analyze_track 도구 호출
+→ B: recommendation/tools.analyze_track → A: track_situations(곡)
+→ 결과: "situations": {"sleep": 0.02, "study": 0.00, "party": 0.80, "chill": 0.14}, "best_situation": "party"
+        summary 끝에 "파티에서 듣기 좋은 곡입니다."
+→ OpenAI가 이 확률로 답변
+```
+- `track_situations(track)`: 카탈로그의 `p_*` 칸을 쓰고, 없으면(ReccoBeats 곡 등) 모델로 바로 예측
+- `best_situation`은 가장 높은 확률이 0.5(`FIT_THRESHOLD`) 이상일 때만. 아니면 None이고 요약에도 넣지 않는다
+- 예: Steps into a dream → sleep 0.95 / Intro : JANE with FKJ → study 0.88 / Perfect(Ed Sheeran) → 모두 0.5 미만
+
 ## 4. 효과 (`python -m machine_learning.eval_situation`, 약 30초)
 
 상황 태그 곡을 반으로 나눠 **정답 절반은 학습에서 완전히 빼고** 나머지로 학습한 뒤,
@@ -99,4 +115,5 @@ K-means는 분위기 이름표(`cluster_name`)로 계속 쓴다.
 python -m pytest tests/test_situation_model.py -q
 ```
 태그 → 라벨 변환, 상황 확률이 높은 곡이 앞으로 옴, 상황 없음·비율 0·확률 칸 없음이면 기존과 같음,
-카탈로그 확률이 0~1이고 태그 곡 확률이 더 높음, 태그 없는 곡도 예측됨, 실제 추천에서 공부 확률이 오름.
+카탈로그 확률이 0~1이고 태그 곡 확률이 더 높음, 태그 없는 곡도 예측됨, 실제 추천에서 공부 확률이 오름,
+곡 분석 결과에 상황 적합도와 요약 문장이 들어감.

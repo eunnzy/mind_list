@@ -9,6 +9,7 @@ import pandas as pd
 from machine_learning.data import load_catalog
 from machine_learning.features import FEATURES, scale
 from machine_learning.music_region import REGION_NAMES, regions_of, seed_region
+from machine_learning.situation_model import track_situations
 from machine_learning.train import NN_PATH
 from recommendation.playlist import _primary_artist, _title_key, diversify
 from recommendation.profile import build_target_profile
@@ -375,6 +376,8 @@ def analyze_track(
       cluster_name  분위기 군집 이름
       features      피처별 {value, percentile, level}
       highlights    두드러지는 특징 (최대 4개)
+      situations    상황별 적합 확률 {"sleep", "study", "party", "chill": 0~1} (A팀 상황 분류 모델)
+      best_situation 가장 어울리는 상황 (확률 0.5 이상일 때만, 아니면 None)
       summary       한 줄 설명
     """
     cat = _load_resources()[0] if catalog is None else catalog
@@ -419,6 +422,9 @@ def analyze_track(
         summary = f"'{name}'은(는) '{cluster}' 분위기의 곡입니다. 특징: {', '.join(highlights)}"
     else:
         summary = f"'{name}'은(는) '{cluster}' 분위기의 곡으로, 뚜렷하게 튀는 특징 없이 중간 수준입니다."
+    fit = track_situations(row)
+    if fit["best"]:
+        summary = f"{summary.rstrip('.')}. {fit['phrase']} 듣기 좋은 곡입니다."
 
     genres = row["genres"]
     genres = genres.split(";") if isinstance(genres, str) else [str(g) for g in genres]
@@ -435,6 +441,8 @@ def analyze_track(
             "explicit": bool(row["explicit"]),
         },
         "cluster_name": cluster,
+        "situations": fit["probs"],
+        "best_situation": fit["best"],
         "features": features,
         "highlights": highlights,
         "summary": summary,

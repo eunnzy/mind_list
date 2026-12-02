@@ -18,6 +18,9 @@ SITUATIONS = ("sleep", "study", "party", "chill")
 PROB_COLUMNS = {s: f"p_{s}" for s in SITUATIONS}
 SITUATION_MODEL_PATH = MODELS_DIR / "situation_model.pkl"
 RANDOM_STATE = 42
+# 곡 분석에서 "~에 잘 어울린다"고 말하는 기준 확률
+FIT_THRESHOLD = 0.5
+SITUATION_PHRASES = {"sleep": "잠들기 전에", "study": "공부·집중할 때", "party": "파티에서", "chill": "쉴 때"}
 
 
 def situation_labels(df: pd.DataFrame) -> pd.DataFrame:
@@ -60,3 +63,23 @@ def situation_probs(track) -> dict:
     """곡 1개(카탈로그 행 또는 ReccoBeats 곡 dict)의 상황별 확률 {"sleep": 0.03, …}."""
     row = predict_situations(load_situation_models(), {f: float(track[f]) for f in FEATURES}).iloc[0]
     return {s: round(float(row[PROB_COLUMNS[s]]), 4) for s in SITUATIONS}
+
+
+def track_situations(track) -> dict:
+    """곡 분석용 상황 적합도. 카탈로그의 p_* 칸을 쓰고, 없으면 모델로 예측. 모델이 없으면 빈 결과.
+
+    반환: {"probs": {"sleep": 0.03, …}, "best": "study" 또는 None, "phrase": "공부·집중할 때" 또는 None}
+    best는 가장 높은 확률이 FIT_THRESHOLD 이상일 때만."""
+    try:
+        probs = {s: round(float(track[PROB_COLUMNS[s]]), 4) for s in SITUATIONS}
+        if any(np.isnan(v) for v in probs.values()):
+            raise KeyError
+    except (KeyError, TypeError, ValueError):
+        try:
+            probs = situation_probs(track)
+        except FileNotFoundError:
+            return {"probs": {}, "best": None, "phrase": None}
+    best = max(probs, key=probs.get)
+    if probs[best] < FIT_THRESHOLD:
+        best = None
+    return {"probs": probs, "best": best, "phrase": SITUATION_PHRASES.get(best)}

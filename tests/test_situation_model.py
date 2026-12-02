@@ -86,3 +86,23 @@ def test_recommend_with_situation():
     before = recommend_with_feedback(levels, n=10)
     after = recommend_with_feedback(levels, n=10, situation="study")
     assert after["count"] == 10 and mean_p(after) > mean_p(before)
+
+
+@need_models
+def test_analyze_track_has_situation_fit():
+    """곡 분석 결과에 상황 적합도가 들어가고, 0.5 이상인 상황이 있으면 요약에도 나온다."""
+    from recommendation.tools import analyze_track
+    sleepy = analyze_track("Steps into a dream", "Caelando")
+    assert set(sleepy["situations"]) == set(SITUATIONS)
+    assert sleepy["best_situation"] == "sleep" and "잠들기 전에 듣기 좋은 곡입니다" in sleepy["summary"]
+    pop = analyze_track("Perfect", "Ed Sheeran")
+    assert pop["best_situation"] is None and "듣기 좋은 곡입니다" not in pop["summary"]
+
+
+@need_models
+def test_track_situations_without_prob_columns():
+    """p_* 칸이 없는 곡(가짜 카탈로그, ReccoBeats 곡)은 모델로 바로 예측한다."""
+    from machine_learning.situation_model import track_situations
+    fit = track_situations({**TARGET, "energy": 0.05, "instrumentalness": 0.9, "acousticness": 0.95,
+                            "loudness": -25.0, "tempo": 70.0})
+    assert set(fit["probs"]) == set(SITUATIONS) and fit["best"] in (None, *SITUATIONS)

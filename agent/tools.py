@@ -58,7 +58,9 @@ RECOMMENDATION_TOOLS = [
     {
         "type": "function",
         "name": "analyze_track",
-        "description": "특정 곡의 분위기와 오디오 피처를 분석한다.",
+        "description": ("특정 곡의 분위기와 오디오 피처를 분석한다. "
+                        "결과의 situations는 수면·공부·파티·휴식 상황에 어울릴 확률(0~1)이므로 "
+                        "'이 곡 공부할 때 듣기 좋아?' 같은 질문에는 이 값으로 답한다."),
         "parameters": {
             "type": "object",
             "properties": {
