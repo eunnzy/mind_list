@@ -1,6 +1,7 @@
 
 import json
 
+from recommendation.tools import rank_external_tracks
 from agent.profile_builder import RecommendationProfile
 
 # 곡·아티스트 이름은 카탈로그·ReccoBeats(스포티파이 데이터)와 같은 표기여야 찾을 수 있다.
@@ -85,6 +86,13 @@ RECOMMENDATION_TOOLS = [
     },
 ]
 
+def request_track(track_name: str, artist: str | None = None) -> dict:
+    """B파트를 통해 사용자가 요청한 곡을 조회한다."""
+    return rank_external_tracks(
+        items=[{"track_name": track_name, "artist": artist}],
+        levels={"energy": "mid"},
+        n=1,
+    )
 
 def resolve_recommendation_levels(
     profile: RecommendationProfile
@@ -221,7 +229,7 @@ def recommend_playlist(
     excluded = (set(exclude_ids or ()) - liked) | disliked
 
     # 피드백 또는 재추천 조건이 있는 경우
-    if liked or excluded :
+    if liked or excluded:
         return recommend_with_feedback(
             levels=final_levels,
             n=profile.length,
@@ -230,29 +238,22 @@ def recommend_playlist(
             allow_explicit=profile.allow_explicit,
             liked_ids=sorted(liked),
             exclude_ids=sorted(excluded),
-             # 장르 및 아티스트 선호 조건 추가
             preferred_genres=profile.preferred_genres,
             excluded_genres=profile.excluded_genres,
-            preferred_artists=profile.preferred_artists
+            preferred_artists=profile.preferred_artists,
         )
 
-    print("\n\n ============ profile : ")
-    print(profile)
-
-    # 피드백이 없는 경우 기존 추천 유지
-    result = engine_recommend_playlist(
+    # 기본 추천
+    return engine_recommend_playlist(
         levels=final_levels,
         n=profile.length,
         flow=profile.flow,
         by=profile.by,
-        # 장르 및 아티스트 선호 조건 추가 
         exclude_explicit=not profile.allow_explicit,
         preferred_genres=profile.preferred_genres,
         excluded_genres=profile.excluded_genres,
-        preferred_artists=profile.preferred_artists
+        preferred_artists=profile.preferred_artists,
     )
-    print("\n\n ********** result = ", result)
-    return result
 
 
 def replace_track(
@@ -298,7 +299,6 @@ def replace_track(
     excluded = set(current_ids) | set(disliked or ())
 
     replaced_tracks = []
-    result = {}
 
     # 지정한 곡을 순서대로 교체
     for position in positions:
@@ -483,30 +483,44 @@ def process_tool_calls(
         if item.type != "function_call":
             continue
 
-        arguments = json.loads(item.arguments)
+        try:
+            arguments = json.loads(item.arguments)
 
-        result = execute_tool(
-            tool_name=item.name,
-            arguments=arguments,
-            profile=profile,
-            liked=liked,
-            disliked=disliked,
-            exclude_ids=exclude_ids,
-            current_ids=current_ids,
-            replace_positions=replace_positions,
-            filter_liked_by_levels=filter_liked_by_levels,
-            filter_liked_by_genres=filter_liked_by_genres,
-            filter_liked_by_artists=filter_liked_by_artists,
-        )
+            result = execute_tool(
+                tool_name=item.name,
+                arguments=arguments,
+                profile=profile,
+                liked=liked,
+                disliked=disliked,
+                exclude_ids=exclude_ids,
+                current_ids=current_ids,
+                replace_positions=replace_positions,
+                filter_liked_by_levels=filter_liked_by_levels,
+                filter_liked_by_genres=filter_liked_by_genres,
+                filter_liked_by_artists=filter_liked_by_artists,
+            )
 
-        output = serialize_result(result)
+            output = serialize_result(result)
+
+        except Exception as exc:
+            print(f"[Tool Error] {item.name}: {exc}")
+
+            result = {
+                "ok": False,
+                "error": {
+                    "code": "TOOL_EXECUTION_ERROR",
+                    "message": "요청을 처리하지 못했어요. 다시 시도해 주세요.",
+                },
+            }
+
+            output = serialize_result(result)
 
         if item.name == "recommend_playlist":
             artifacts["playlist"] = result
 
         elif item.name == "replace_track":
             artifacts["playlist"] = result
-            artifacts["replaced_tracks"] = result["replaced_tracks"]
+            artifacts["replaced_tracks"] = result.get("replaced_tracks", [])
 
         elif item.name == "find_similar_tracks":
             artifacts["similar_tracks"] = result

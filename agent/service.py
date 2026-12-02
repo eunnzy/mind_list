@@ -19,7 +19,6 @@ AI Agent의 전체 실행 흐름을 관리한다.
 import json
 from dataclasses import dataclass, asdict
 
-from recommendation.tools import rank_external_tracks
 from agent.config import client, OPENAI_MODEL
 from agent.intent_analyzer import analyze_intent
 from agent.profile_builder import RecommendationProfile, build_profile
@@ -27,6 +26,7 @@ from agent.tools import (
     RECOMMENDATION_TOOLS,
     process_tool_calls,
     resolve_recommendation_levels,
+    request_track,
 )
 from agent.search import search_music
 from agent.prompts import (
@@ -53,7 +53,21 @@ class AgentContext:
     profile: RecommendationProfile | None
     liked: set[str]
     disliked: set[str]
+def _connect_response(
+    previous_response_id: str | None,
+    instructions: str,
+    input_data: str | list,
+) -> str:
+    """안내 메시지를 다음 대화에 연결한다."""
+    response = client.responses.create(
+        model=OPENAI_MODEL,
+        previous_response_id=previous_response_id,
+        instructions=instructions,
+        input=input_data,
+        text={"format": {"type": "text"}},
+    )
 
+    return response.id
 
 def run_agent(
     text: str,
@@ -188,18 +202,15 @@ def run_agent(
             # 기존 추천 프로필 그대로 유지
             tool_name = "replace_track"
 
-        # 교체 대상을 다시 확인해야 하는 경우
-        # 이전 사용자 요청과 안내 메시지를 다음 대화에 연결
         if tool_name is None:
 
-            clarification_response = client.responses.create(
-                model=OPENAI_MODEL,
+            result_response_id = _connect_response(
                 previous_response_id=response_id,
                 instructions=(
                     "제공된 안내 메시지를 그대로 반환한다. "
                     "곡 교체가 실행되었다고 말하지 않는다."
                 ),
-                input=json.dumps(
+                input_data=json.dumps(
                     {
                         "user_input": text,
                         "message": result_text,
@@ -209,7 +220,6 @@ def run_agent(
                 ),
             )
 
-            result_response_id = clarification_response.id
 
     elif analysis.intent == "request_track":
 
@@ -218,15 +228,9 @@ def run_agent(
 
         else:
             # B파트를 통한 내부 및 외부 곡 조회
-            lookup_result = rank_external_tracks(
-                items=[
-                    {
-                        "track_name": analysis.track_name,
-                        "artist": analysis.artist,
-                    }
-                ],
-                levels={"energy": "mid"},
-                n=1,
+            lookup_result = request_track(
+                track_name=analysis.track_name,
+                artist=analysis.artist,
             )
 
             tracks = lookup_result.get("tracks", [])
@@ -276,11 +280,10 @@ def run_agent(
                 )
 
         # 특정 곡 요청 결과를 다음 대화에 연결
-        track_response = client.responses.create(
-            model=OPENAI_MODEL,
+        result_response_id = _connect_response(
             previous_response_id=response_id,
             instructions="제공된 안내 메시지를 그대로 반환한다.",
-            input=json.dumps(
+            input_data=json.dumps(
                 {
                     "user_input": text,
                     "track_name": analysis.track_name,
@@ -290,10 +293,7 @@ def run_agent(
                 ensure_ascii=False,
                 allow_nan=False,
             ),
-            text={"format": {"type": "text"}},
         )
-
-        result_response_id = track_response.id
 
     elif analysis.intent == "clarify":
 
@@ -461,41 +461,70 @@ def run_agent(
 
         # 공통 실패 여부 확인
         is_failed = (
-            tool_result.get("ok") is False
+            not tool_result
+            or tool_result.get("ok") is False
             or tool_result.get("found") is False
             or (
                 tool_name != "analyze_track"
                 and not tool_result.get("tracks")
             )
+            or (
+                tool_name == "replace_track"
+                and not artifacts.get("replaced_tracks")
+            )
         )
 
-        # Tool 실행 결과가 실패인 경우
-        if is_failed:
+        # 장르 지원 여부 확인
+        preferences = tool_result.get("preferences") or {}
+        unknown_genres = preferences.get("unknown_genres") or []
+        supported_genres = preferences.get("genres") or []
 
-            error = tool_result.get("error") or {}
+        # 요청한 선호 장르가 모두 미지원인 경우
+        is_unsupported = (
+            tool_name == "recommend_playlist"
+            and tool_result.get("ok", True)
+            and execution_profile.preferred_genres
+            and unknown_genres
+            and not supported_genres
+        )
 
-            result_text = (
-                tool_result.get("message")
-                or error.get("message")
-                or "조건에 맞는 곡을 찾지 못했어요."
-            )
+        # 공통 실패 처리
+        if is_failed or is_unsupported:
+
+            if is_failed:
+                error = tool_result.get("error") or {}
+
+                result_text = (
+                    tool_result.get("message")
+                    or error.get("message")
+                    or "조건에 맞는 곡을 찾지 못했어요."
+                )
+
+            else:
+                genre_text = ", ".join(unknown_genres)
+
+                result_text = (
+                    f"현재 Mind List에서는 {genre_text} 장르를 "
+                    "찾을 수 없어요. "
+                    "다른 장르나 원하는 음악 분위기를 알려주시면 "
+                    "어울리는 곡을 추천해 드릴게요."
+                )
 
             # Function Calling 응답 체인 마무리
-            final_response = client.responses.create(
-                model=OPENAI_MODEL,
+            result_response_id = _connect_response(
                 previous_response_id=response.id,
-                instructions="제공된 실패 안내 메시지만 그대로 반환한다.",
-                input=[
+                instructions=(
+                    "실패한 추천 결과를 사용자에게 제공하지 않는다. "
+                    "제공된 실패 안내 메시지만 그대로 반환한다."
+                ),
+                input_data=[
                     *tool_outputs,
                     {
                         "role": "user",
                         "content": result_text,
                     },
                 ],
-                text={"format": {"type": "text"}}
             )
-
-            result_response_id = final_response.id
 
             # 실패한 결과 표시 방지
             artifacts.pop(result_key, None)
@@ -503,11 +532,10 @@ def run_agent(
 
             # 기존 추천 프로필 유지
             profile = previous_profile
-
         # 특정 곡 교체 결과 처리
         elif tool_name == "replace_track":
 
-            recommendation_result = artifacts["playlist"]
+            recommendation_result = tool_result
 
             # 교체된 곡만 추출
             replaced_tracks = artifacts["replaced_tracks"]
@@ -587,90 +615,35 @@ def run_agent(
         ):
 
             # 추천 결과 구분
-            artifact_key = (
-                "playlist"
-                if tool_name == "recommend_playlist"
-                else "similar_tracks"
+            recommendation_result = tool_result
+
+            # 실제 추천 결과 기반 추천 이유 생성
+            reasons = generate_reasons(
+                profile=execution_profile,
+                recommendation_result=recommendation_result,
+                previous_response_id=response.id,
+                tool_outputs=tool_outputs
             )
 
-            recommendation_result = artifacts[artifact_key]
+            result_text = reasons["summary"]
 
-            # 장르 지원 여부 확인
-            preferences = recommendation_result.get("preferences") or {}
-            unknown_genres = preferences.get("unknown_genres") or []
-            supported_genres = preferences.get("genres") or []
+            # 요청한 곡 수보다 추천 결과가 부족한 경우 안내
+            requested_count = execution_profile.length
+            actual_count = len(
+                recommendation_result.get("tracks", [])
+            )
 
-            # 요청한 선호 장르가 모두 미지원인 경우
-            if (
-                tool_name == "recommend_playlist"
-                and recommendation_result.get("ok", True)
-                and execution_profile.preferred_genres
-                and unknown_genres
-                and not supported_genres
-            ):
-                genre_text = ", ".join(unknown_genres)
-
+            if 0 < actual_count < requested_count:
                 result_text = (
-                    f"현재 Mind List에서는 {genre_text} 장르를 "
-                    "찾을 수 없어요. "
-                    "다른 장르나 원하는 음악 분위기를 알려주시면 "
-                    "어울리는 곡을 추천해 드릴게요."
+                    f"요청하신 {requested_count}곡 중 "
+                    f"{actual_count}곡을 추천할 수 있었어요.\n\n"
+                    + result_text
                 )
 
-                # Function Calling 응답 체인 마무리
-                final_response = client.responses.create(
-                    model=OPENAI_MODEL,
-                    previous_response_id=response.id,
-                    instructions=(
-                        "요청한 선호 장르를 지원하지 않아 "
-                        "추천 결과를 사용자에게 제공하지 않는다. "
-                        "제공된 안내 메시지만 그대로 반환한다."
-                    ),
-                    input=[
-                        *tool_outputs,
-                        {
-                            "role": "user",
-                            "content": result_text,
-                        },
-                    ],
-                )
+            result_response_id = reasons["response_id"]
 
-                result_response_id = final_response.id
-
-                # 관련 없는 추천 결과 표시 방지
-                artifacts.pop(artifact_key, None)
-
-                # 기존 추천 프로필 유지
-                profile = previous_profile
-
-            else:
-                # 실제 추천 결과 기반 추천 이유 생성
-                reasons = generate_reasons(
-                    profile=execution_profile,
-                    recommendation_result=recommendation_result,
-                    previous_response_id=response.id,
-                    tool_outputs=tool_outputs
-                )
-
-                result_text = reasons["summary"]
-                # 요청한 곡 수보다 추천 결과가 부족한 경우 안내
-                requested_count = execution_profile.length
-                actual_count = len(
-                    recommendation_result.get("tracks", [])
-                )
-
-                if 0 < actual_count < requested_count:
-                    result_text = (
-                        f"요청하신 {requested_count}곡 중 "
-                        f"{actual_count}곡을 추천할 수 있었어요.\n\n"
-                        + result_text
-                    )
-
-                result_response_id = reasons["response_id"]
-
-                # 곡별 추천 이유 저장
-                artifacts["track_reasons"] = reasons["track_reasons"]
-
+            # 곡별 추천 이유 저장
+            artifacts["track_reasons"] = reasons["track_reasons"]
         else:
 
             # 개별 곡 분석 결과 설명
