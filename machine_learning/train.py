@@ -1,6 +1,6 @@
-"""모델 생성: scaler → K-means → 최근접 이웃 → 상황 프로필 → catalog.csv.
+"""모델 생성: scaler → K-means → 상황 분류기 → 최근접 이웃 → 상황 프로필 → catalog.csv.
 
-실행:  python -m machine_learning.train      (약 10초)
+실행:  python -m machine_learning.train      (약 20초)
 
 산출 (models/는 git 제외 → 각자 이 명령으로 생성)
 - models/scaler.pkl            StandardScaler (clean.csv로 1회 fit)
@@ -9,8 +9,10 @@
 - models/nn_index.pkl          NearestNeighbors. 결과 인덱스 = catalog.csv의 행 번호
 - models/cluster_names.json    군집 번호·이름·설명·평균 특성
 - models/situation_profiles.json  상황 장르별 특성 중앙값
+- models/situation_model.pkl   상황 분류기 4개 (sleep·study·party·chill 확률, docs/SITUATION_MODEL.md)
 - models/model_report.json     최종 모델 평가 (리포트 페이지용)
-- datasets/processed/catalog.csv   clean + 추가곡(extra_kpop.csv) + cluster_id, cluster_name, source, release_date
+- datasets/processed/catalog.csv   clean + 추가곡(extra_kpop.csv) + cluster_id, cluster_name, source, release_date,
+                                     p_sleep·p_study·p_party·p_chill (상황 확률)
 
 추가곡(ReccoBeats)은 scaler·K-means 학습에 쓰지 않음. 저장된 모델로 군집만 판정하고 NN 인덱스에만 넣는다.
 """
@@ -30,6 +32,7 @@ from machine_learning.data import CATALOG_PATH, load_clean, write_tracks
 from machine_learning.features import (
     FEATURES, MODELS_DIR, build_feature_levels, fit_scaler, save_feature_levels, to_feature_frame,
 )
+from machine_learning.situation_model import fit_situation_models, predict_situations, save_situation_models
 from machine_learning.k_search import (
     SEED, SILHOUETTE_SAMPLE, SITUATIONS, STABILITY_SEEDS, fit_kmeans, situation_labels,
 )
@@ -230,18 +233,23 @@ def main() -> None:
     report = build_report(X, km, df)
     REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    situation_models = fit_situation_models(df)
+    save_situation_models(situation_models)
+
     catalog = df.assign(
         cluster_id=labels,
         cluster_name=[CLUSTER_NAMES[l] for l in labels],
         source="dataset",
         release_date=None,
     )
+    catalog = catalog.join(predict_situations(situation_models, df))
     X_all = X
     extra = load_extra()
     if extra is not None and len(extra):
         X_extra = scaler.transform(to_feature_frame(extra))   # transform만 (재학습 X)
         extra_labels = km.predict(X_extra)
         extra = extra.assign(cluster_id=extra_labels, cluster_name=[CLUSTER_NAMES[l] for l in extra_labels])
+        extra = extra.join(predict_situations(situation_models, extra))
         catalog = pd.concat([catalog, extra[catalog.columns]], ignore_index=True)
         X_all = np.vstack([X, X_extra])
     write_tracks(catalog, CATALOG_PATH)
@@ -259,7 +267,7 @@ def main() -> None:
         print(f"  {s:<5} {p['n']:>5}곡 → {p['top_cluster']} {p['top_cluster_share']:.0%}   "
               f"상위50 적중 {r['single']:.0%} → 대표점3개 {r['prototypes']:.0%} (무작위 {r['random']:.1%})")
     n_extra = int((catalog["source"] != "dataset").sum())
-    print(f"저장: models/ 7개 파일, {CATALOG_PATH.name} ({len(catalog):,}곡 = 데이터셋 {len(df):,} + 추가 {n_extra:,})")
+    print(f"저장: models/ 8개 파일, {CATALOG_PATH.name} ({len(catalog):,}곡 = 데이터셋 {len(df):,} + 추가 {n_extra:,})")
 
 
 if __name__ == "__main__":

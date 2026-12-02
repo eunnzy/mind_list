@@ -250,6 +250,7 @@ def recommend_playlist(
             preferred_genres=profile.preferred_genres,
             excluded_genres=profile.excluded_genres,
             preferred_artists=profile.preferred_artists,
+            situation=profile.reference_situation,
         )
 
     # 기본 추천
@@ -262,6 +263,7 @@ def recommend_playlist(
         preferred_genres=profile.preferred_genres,
         excluded_genres=profile.excluded_genres,
         preferred_artists=profile.preferred_artists,
+        situation=profile.reference_situation,
     )
 
 
@@ -323,6 +325,7 @@ def replace_track(
             allow_explicit=profile.allow_explicit,
             preferred_genres=profile.preferred_genres,
             excluded_genres=profile.excluded_genres,
+            situation=profile.reference_situation,
         )
 
         new_track = result["track"]

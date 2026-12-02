@@ -4,26 +4,36 @@ import pandas as pd
 
 from machine_learning.features import FEATURES, scale
 
+# 상황(sleep·study·party·chill) 요청에서 상황 분류기 확률이 점수에 차지하는 비율 (근거: docs/SITUATION_MODEL.md)
+SITUATION_WEIGHT = 0.3
+
 
 def score_candidates(
     candidates: pd.DataFrame,
     profile: dict,
     *,
     popularity_weight: float = 0.2,
+    situation_weight: float | None = None,
 ) -> pd.DataFrame:
     """
     candidates: filter_candidates()가 돌려준 후보곡
     profile: build_target_profile()가 돌려준 {"target": ..., "ranges": ...}
+             + 선택: "situation" (sleep/study/party/chill, 있으면 후보의 p_<상황> 확률을 섞음)
     popularity_weight: 최종 점수에서 인기도가 차지하는 비율 (0~1)
+    situation_weight: 상황 확률이 차지하는 비율 (기본 SITUATION_WEIGHT, 0이면 미사용)
 
     반환: 후보곡 + 아래 컬럼을 붙이고 score 높은 순으로 정렬
       distance        표준화 공간에서 목표와의 거리 (작을수록 비슷)
       similarity      0~1 유사도
       condition_rate  목표 범위를 만족한 피처의 비율 (0~1)
+      situation_prob  상황 분류기 확률 (0~1, 상황이 있을 때만)
       score           최종 점수 (0~1)
     """
     if not 0 <= popularity_weight <= 1:
         raise ValueError("popularity_weight는 0~1 사이여야 합니다")
+    situation_weight = SITUATION_WEIGHT if situation_weight is None else situation_weight
+    if not 0 <= situation_weight <= 1:
+        raise ValueError("situation_weight는 0~1 사이여야 합니다")
 
     if candidates.empty:
         return candidates.assign(distance=[], similarity=[], condition_rate=[], score=[])
@@ -51,10 +61,20 @@ def score_candidates(
     popularity = candidates["popularity"].to_numpy() / 100.0
     score = (1 - popularity_weight) * similarity + popularity_weight * popularity
 
+    # 5) 상황 요청이면 상황 분류기 확률 섞기 (확률 칸이 없는 곡은 섞지 않음)
+    extra = {}
+    column = f"p_{profile.get('situation')}"
+    if situation_weight > 0 and profile.get("situation") and column in candidates.columns:
+        prob = pd.to_numeric(candidates[column], errors="coerce").to_numpy()
+        known = ~np.isnan(prob)
+        score = np.where(known, (1 - situation_weight) * score + situation_weight * np.nan_to_num(prob), score)
+        extra["situation_prob"] = prob
+
     result = candidates.assign(
         distance=distance,
         similarity=similarity,
         condition_rate=condition_rate,
+        **extra,
         score=score,
     )
     return result.sort_values("score", ascending=False)

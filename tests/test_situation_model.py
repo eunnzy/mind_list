@@ -1,0 +1,88 @@
+"""상황 분류 모델 (machine_learning/situation_model.py)과 추천 점수 연결 (recommendation/scoring.py)."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from machine_learning.data import CATALOG_PATH
+from machine_learning.situation_model import (
+    PROB_COLUMNS, SITUATION_MODEL_PATH, SITUATIONS, situation_labels, situation_probs,
+)
+from recommendation.scoring import score_candidates
+
+need_models = pytest.mark.skipif(not (CATALOG_PATH.exists() and SITUATION_MODEL_PATH.exists()),
+                                 reason="python -m machine_learning.train 먼저 실행")
+
+TARGET = {"danceability": 0.5, "energy": 0.5, "valence": 0.5, "acousticness": 0.5,
+          "instrumentalness": 0.1, "speechiness": 0.05, "tempo": 120.0, "loudness": -8.0}
+
+
+def two_songs(p_a: float, p_b: float) -> pd.DataFrame:
+    """특성·인기도가 같고 상황 확률만 다른 두 곡."""
+    row = {**TARGET, "popularity": 50, "p_study": 0.0}
+    return pd.DataFrame([{**row, "track_id": "a", "p_study": p_a}, {**row, "track_id": "b", "p_study": p_b}])
+
+
+def test_labels_from_genres():
+    df = pd.DataFrame({"genres": [["study", "chill"], ["k-pop"], []]})
+    labels = situation_labels(df)
+    assert list(labels.columns) == list(SITUATIONS)
+    assert labels.loc[0, "study"] and labels.loc[0, "chill"] and not labels.loc[1].any()
+
+
+def test_situation_raises_high_prob_song():
+    ranked = score_candidates(two_songs(0.1, 0.9), {"target": TARGET, "situation": "study"})
+    assert list(ranked["track_id"]) == ["b", "a"]
+    assert ranked["score"].between(0, 1).all() and "situation_prob" in ranked
+
+
+def test_no_situation_or_zero_weight_is_unchanged():
+    base = score_candidates(two_songs(0.1, 0.9), {"target": TARGET})
+    off = score_candidates(two_songs(0.1, 0.9), {"target": TARGET, "situation": "study"}, situation_weight=0)
+    assert np.allclose(base["score"], off["score"]) and "situation_prob" not in base
+
+
+def test_missing_prob_column_is_unchanged():
+    """확률 칸이 없는 곡(웹 검색 곡 등)이나 다른 상황이면 기존 점수 그대로."""
+    df = two_songs(0.1, 0.9).drop(columns="p_study")
+    a = score_candidates(df, {"target": TARGET})
+    b = score_candidates(df, {"target": TARGET, "situation": "study"})
+    assert np.allclose(a["score"], b["score"])
+
+
+def test_bad_weight():
+    with pytest.raises(ValueError):
+        score_candidates(two_songs(0.1, 0.9), {"target": TARGET, "situation": "study"}, situation_weight=1.5)
+
+
+@need_models
+def test_catalog_has_probabilities():
+    from machine_learning.data import load_catalog
+    cat = load_catalog()
+    probs = cat[list(PROB_COLUMNS.values())]
+    assert probs.notna().all().all() and probs.ge(0).all().all() and probs.le(1).all().all()
+    # 태그 곡의 평균 확률이 다른 곡보다 높아야 함 (모델이 태그를 구별)
+    labels = situation_labels(cat)
+    for s in SITUATIONS:
+        assert cat.loc[labels[s], PROB_COLUMNS[s]].mean() > cat.loc[~labels[s], PROB_COLUMNS[s]].mean() + 0.3
+
+
+@need_models
+def test_predicts_song_without_tags():
+    """장르 정보가 없는 ReccoBeats 곡도 8개 특성만으로 확률이 나온다."""
+    piano = {**TARGET, "energy": 0.1, "acousticness": 0.95, "instrumentalness": 0.9, "loudness": -22.0, "tempo": 70.0}
+    dance = {**TARGET, "energy": 0.9, "danceability": 0.85, "valence": 0.8, "instrumentalness": 0.0, "loudness": -4.0}
+    p, d = situation_probs(piano), situation_probs(dance)
+    assert set(p) == set(SITUATIONS) and all(0 <= v <= 1 for v in p.values())
+    assert p["sleep"] > d["sleep"] and d["party"] > p["party"]
+
+
+@need_models
+def test_recommend_with_situation():
+    """상황을 주면 같은 조건에서 공부 확률이 높은 곡들로 바뀐다."""
+    from recommendation.feedback import get_catalog, recommend_with_feedback
+    levels = {"energy": "low", "instrumentalness": "high"}
+    p = get_catalog().set_index("track_id")["p_study"]
+    mean_p = lambda r: p.loc[[t["track_id"] for t in r["tracks"]]].mean()
+    before = recommend_with_feedback(levels, n=10)
+    after = recommend_with_feedback(levels, n=10, situation="study")
+    assert after["count"] == 10 and mean_p(after) > mean_p(before)

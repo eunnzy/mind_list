@@ -18,7 +18,9 @@ def code(result):
     return result["error"]["code"]
 
 
-def test_without_feedback_same_as_original_engine():
+def test_without_feedback_same_as_original_engine(monkeypatch):
+    # 상황 확률 섞기(A팀 상황 분류기)는 끄고 비교: 기존 엔진은 상황 확률을 쓰지 않음
+    monkeypatch.setattr("recommendation.scoring.SITUATION_WEIGHT", 0.0)
     for kw in [dict(situation="study", n=8), dict(situation="party", n=10, flow="arc"),
                dict(levels={"energy": "low", "valence": "low"}, n=8, flow="up")]:
         _, levels = _resolve_levels(kw.get("levels"), kw.get("situation"))
