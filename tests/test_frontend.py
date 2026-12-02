@@ -212,7 +212,7 @@ def test_profile_editor_rerecommend(run_app, playlist_reply):
                                   artifacts={"playlist": result, "track_reasons": reasons})]),
               "런닝할 때 들을 노래")
 
-    assert "🎛 추천 조건 바꾸기" in [e.label for e in at.expander]
+    assert "🎛 추천 조건 변경하기" in [e.label for e in at.expander]
     sliders = {s.label: s.value for s in at.select_slider}
     assert sliders["에너지"] == "high" and sliders["밝기"] == "any"   # AI 지정값 / 미지정 = 상관없음
 
@@ -225,6 +225,8 @@ def test_profile_editor_rerecommend(run_app, playlist_reply):
     new_profile = at.session_state["profile"]
     assert new_profile.levels["energy"] == "low"
     assert new_profile.flow == "up" and new_profile.length == 10
+    assert [t.value for t in at.toast] == ["변경한 조건으로 10곡을 다시 골랐어요."]   # 알림 한 번
+    assert "toast" not in at.session_state                                         # 띄운 뒤 지움
     playlist = at.session_state["playlist"]
     assert len(playlist.tracks) == 10
     assert (playlist.tracks["why"] == "").all()        # 곡이 바뀌어 AI 추천 이유는 비움
@@ -239,7 +241,7 @@ def test_similar_tracks_hide_editor(run_app, playlist_reply):
     at = send(run_app([make_reply(tools=["find_similar_tracks"], profile=profile,
                                   artifacts={"similar_tracks": result, "track_reasons": reasons})]))
     assert at.session_state["playlist"].source == "similar"
-    assert "🎛 추천 조건 바꾸기" not in [e.label for e in at.expander]
+    assert "🎛 추천 조건 변경하기" not in [e.label for e in at.expander]
 
 
 # ── 전체 재생: 키가 없을 때는 안내 없이 숨김 ─────────────────

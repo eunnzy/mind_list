@@ -473,6 +473,9 @@ def on_profile_edit(new_profile: RecommendationProfile):
     S.profile = new_profile
     S.playlist = new_playlist
 
+    # 바로 st.toast 를 부르면 아래 st.rerun 에 묻혀 사라지므로, 다음 실행에서 띄우도록 맡겨 둔다
+    S["toast"] = f"변경한 조건으로 {len(new_playlist.tracks)}곡을 다시 골랐어요."
+
     st.rerun()
 
 
@@ -547,6 +550,10 @@ if prompt:
 
 
 # ── 본문 ───────────────────────────────────────
+
+# 맡겨 둔 알림(예: 추천 조건으로 다시 추천)을 화면 오른쪽 아래에 잠깐 띄우고 지운다
+if toast_message := S.pop("toast", None):
+    st.toast(toast_message, icon="🔁")
 
 st.title("🎧 Mind List")
 
@@ -690,7 +697,7 @@ with right:
             )
 
         # 실제 B파트 추천 결과의 오디오 피처
-        st.space("small")   # 추천 조건 바꾸기와 붙어 보이지 않게 여백
+        st.space("small")   # 추천 조건 변경하기와 붙어 보이지 않게 여백
         st.markdown("##### 📈 기분 흐름")
 
         st.caption(
