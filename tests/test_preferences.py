@@ -51,8 +51,8 @@ def test_korean_genre_name_works():
 
 
 def test_unknown_genre_is_ignored_with_warning():
-    r = recommend_playlist(situation="chill", preferred_genres=["트로트"], n=5)   # 카탈로그에 없는 장르
-    assert r["ok"] and r["count"] == 5 and any("트로트" in w for w in r["warnings"])
+    r = recommend_playlist(situation="chill", preferred_genres=["없는장르zzz"], n=5)   # 카탈로그에 없는 장르
+    assert r["ok"] and r["count"] == 5 and any("없는장르zzz" in w for w in r["warnings"])
 
 
 def test_ballad_filters_to_korean_ballad():
