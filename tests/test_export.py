@@ -252,10 +252,14 @@ QUOTA_403 = FakeResponse(403, {"error": {"errors": [{"reason": "quotaExceeded"}]
 
 
 @pytest.fixture
-def youtube(monkeypatch):
-    """가짜 YouTube: handler(url, params) 로 응답을 정한다. 캐시·쿼터 차단은 매번 초기화."""
+def youtube(monkeypatch, tmp_path):
+    """가짜 YouTube: handler(url, params) 로 응답을 정한다. 캐시·쿼터 차단은 매번 초기화.
+
+    파일 캐시는 임시 폴더로 돌린다 (내 PC 의 진짜 .cache 를 읽거나 덮어쓰지 않게). 캐시 테스트: test_youtube_cache.py
+    """
     monkeypatch.setattr(yt, "YOUTUBE_API_KEY", "dummy")
     monkeypatch.setattr(yt, "_quota_blocked_until", 0.0)
+    monkeypatch.setattr(yt, "CACHE_PATH", tmp_path / "youtube_videos.json")
     yt.find_video.cache_clear()
     calls = []
 
@@ -282,8 +286,7 @@ def ok_handler(url, params):
 def test_find_video_success(youtube):
     youtube.handler = ok_handler
     v = yt.find_video("Song", "Artist;Other")
-    assert v.video_id == "Song_v"
-    assert v.title == "Song_v & 제목"                              # &amp; → &
+    assert v == yt.YouTubeVideo("Song_v")                            # 영상 ID 만 (제목·채널은 받아 두지 않음)
     assert youtube.calls[0][1]["q"] == "Artist Song"                 # 대표 아티스트 + 제목
 
 

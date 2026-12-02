@@ -320,8 +320,7 @@ def _render_youtube(row: pd.Series) -> None:
     # 영상 검색은 쿼터를 쓰므로 YouTube 를 골랐을 때만 여기서 호출된다.
     links = youtube.playback_links(row["track_name"], row["artists"], resolve=youtube.is_api_enabled())
     if links["resolved"]:
-        st.video(links["watch_url"])
-        st.caption(f"YouTube: {links['video'].title} · {links['video'].channel}")
+        st.video(links["watch_url"])   # 제목·채널은 YouTube 플레이어가 영상 위에 직접 보여 준다
     elif youtube.quota_blocked():
         # 쿼터 초과로 영상을 못 찾음 → 플레이어가 조용히 사라지면 버그처럼 보이므로 이유를 알린다
         st.caption("YouTube 하루 사용량을 다 써서 영상 대신 검색 결과로 열려요. (매일 오후 4~5시 초기화)")

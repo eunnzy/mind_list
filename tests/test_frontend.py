@@ -61,8 +61,10 @@ def playlist_reply():
 
 
 @pytest.fixture
-def run_app(monkeypatch):
+def run_app(monkeypatch, tmp_path):
     """replies(가짜 답변 목록)를 차례로 돌려주는 에이전트로 app.py 를 실행한다."""
+    # YouTube 파일 캐시는 임시 폴더로 (내 PC 의 진짜 .cache 를 읽거나 덮어쓰지 않게)
+    monkeypatch.setattr(youtube, "CACHE_PATH", tmp_path / "youtube_videos.json")
 
     def _run(replies, keys: dict | None = None):
         it = iter(replies)

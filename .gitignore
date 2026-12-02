@@ -32,6 +32,9 @@ models/*
 *.joblib
 *.pkl
 
+# 내 PC 에서만 쓰는 캐시 (YouTube 에서 찾은 영상 등)
+.cache/
+
 # OS
 .DS_Store
 Thumbs.db
