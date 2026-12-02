@@ -1,6 +1,6 @@
 # Mind List - AI 기반 맞춤형 플레이리스트 추천 서비스
 
-## 데이터 전처리
+## 모델 학습 (최초에 한번 실행)
 
 ```Python
 python -m machine_learning.train
