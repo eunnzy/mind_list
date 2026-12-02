@@ -4,7 +4,16 @@ OpenAI Agent에서 사용하는 프롬프트를 정의한다.
 사용자 의도 분석, 이전 대화 연결,
 추천 조건 분석, 추가 질문 및 최종 응답 생성에 사용한다.
 """
+# 곡·아티스트 이름 표기 규칙
+SPOTIFY_TITLE_RULE = (
+    "스포티파이에 등록된 공식 곡 제목. 사용자가 한글·별칭으로 말해도 스포티파이 표기로 바꿔서 넣는다 "
+    "(예: 밤편지 → Through the Night, 피 땀 눈물 → Blood Sweat & Tears, 좋은 날 → Good Day). "
+    "원래 한글 제목으로 등록된 곡은 그대로 둔다."
+)
 
+SPOTIFY_ARTIST_RULE = (
+    "스포티파이에 등록된 공식 아티스트 이름 (예: 아이유 → IU, 방탄소년단 → BTS, 뉴진스 → NewJeans). 모르면 null"
+)
 
 INTENT_ANALYSIS_PROMPT = """
 # 1. 역할
@@ -713,6 +722,13 @@ by는 반드시 허용된 8개 오디오 피처 중
     "replace_positions": []
 }
 """
+
+INTENT_ANALYSIS_PROMPT += (
+    "\n\n## 곡 제목 및 아티스트 표기 규칙\n"
+    "- track_name: " + SPOTIFY_TITLE_RULE + "\n"
+    "- artist: " + SPOTIFY_ARTIST_RULE + "\n"
+)
+
 # 추천곡 수 및 기본 설정 처리 규칙
 INTENT_ANALYSIS_PROMPT += """
 
@@ -895,15 +911,17 @@ clarify, analyze_track, search_info, unknown에서는
 곡 수 결정에 관한 기존 규칙과 충돌하는 경우
 이 항목의 규칙을 우선 적용한다.
 
-특정 곡 교체 요청에서는 track_count를 null로 반환한다.
+특정 곡 교체 요청(replace_track)과
+특정 곡 조회 요청(request_track)에서는
+track_count를 null로 반환한다.
 
 교체할 곡 번호와 전체 추천곡 수를 혼동하지 않는다.
 
 replace_positions는 반드시 반환하며,
 replace_track 이외의 의도에서는 빈 배열로 반환한다.
 
-특정 곡 교체 규칙과 추천곡 수 결정 규칙이
-충돌하는 경우 특정 곡 교체 규칙을 우선 적용한다.
+특정 곡 교체 및 조회 규칙과 추천곡 수 결정 규칙이
+충돌하는 경우 특정 곡 교체 및 조회 규칙을 우선 적용한다.
 """
 
 # 감정 기반 대화 및 추가 질문 생성

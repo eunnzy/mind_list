@@ -1,18 +1,10 @@
-
 import json
 
 from recommendation.tools import rank_external_tracks
 from agent.profile_builder import RecommendationProfile
-
-# 곡·아티스트 이름은 카탈로그·ReccoBeats(스포티파이 데이터)와 같은 표기여야 찾을 수 있다.
-# 한글로 넘기면 "피 땀 눈물 / 방탄소년단"은 못 찾고 "Blood Sweat & Tears / BTS"는 바로 찾는다.
-SPOTIFY_TITLE_RULE = (
-    "스포티파이에 등록된 공식 곡 제목. 사용자가 한글·별칭으로 말해도 스포티파이 표기로 바꿔서 넣는다 "
-    "(예: 밤편지 → Through the Night, 피 땀 눈물 → Blood Sweat & Tears, 좋은 날 → Good Day). "
-    "원래 한글 제목으로 등록된 곡은 그대로 둔다."
-)
-SPOTIFY_ARTIST_RULE = (
-    "스포티파이에 등록된 공식 아티스트 이름 (예: 아이유 → IU, 방탄소년단 → BTS, 뉴진스 → NewJeans). 모르면 null"
+from agent.prompts import (
+    SPOTIFY_TITLE_RULE,
+    SPOTIFY_ARTIST_RULE,
 )
 
 

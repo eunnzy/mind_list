@@ -386,119 +386,69 @@ def generate_reasons(
 특정 곡 교체 규칙을 우선 적용합니다.
 """
 
+    input_data = {
+        "profile": asdict(profile),
+    }
+
+    # 단독 실행 시 추천 결과 전달
+    if previous_response_id is None:
+        input_data["recommendation_result"] = recommendation_result
+
+    # 교체된 곡의 정보 전달
+    if replacement:
+        input_data["replacement_result"] = {
+            "tracks": tracks,
+            "count": len(tracks),
+            "target": recommendation_result.get("target", {}),
+            "replace_positions": recommendation_result.get(
+                "replace_positions", []
+            ),
+        }
+
+    input_text = (
+        "반드시 JSON 형식으로만 응답하세요.\n"
+        + json.dumps(
+            input_data,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+    )
+
     # Function Calling 응답 체인 연결
     if previous_response_id is not None:
-
         if not tool_outputs:
             raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
 
-        # 사용자 추천 프로필
-        input_data = {
-            "profile": asdict(profile),
-        }
-
-        # 교체된 곡의 정보만 별도로 전달
-        if replacement:
-            input_data["replacement_result"] = {
-                "tracks": tracks,
-                "count": len(tracks),
-                "target": recommendation_result.get("target", {}),
-                "replace_positions": recommendation_result.get(
-                    "replace_positions", []
-                ),
-            }
-
-        profile_data = json.dumps(
-            input_data,
-            ensure_ascii=False,
-            allow_nan=False
-        )
-
-        # Tool 실행 결과와 사용자 프로필 전달
-        response = client.responses.create(
-            model=OPENAI_MODEL,
-            previous_response_id=previous_response_id,
-            instructions=instructions,
-            input=[
-                *tool_outputs,
-                {
-                    "role": "user",
-                    "content": (
-                        "반드시 JSON 형식으로만 응답하세요.\n"
-                        + profile_data
-                    )
-                }
-            ],
-            # JSON 출력 형식 설정
-            text={
-                "format": {
-                    "type": "json_object"
-                }
-            }
-        )
+        response_input = [
+            *tool_outputs,
+            {
+                "role": "user",
+                "content": input_text,
+            },
+        ]
 
     else:
+        response_input = input_text
 
-        # 기존 단독 실행 방식 유지
-        input_data = {
-            "profile": asdict(profile),
-            "recommendation_result": recommendation_result
-        }
-
-        # 단독 실행에서도 특정 곡 교체 지원
-        if replacement:
-            input_data["replacement_result"] = {
-                "tracks": tracks,
-                "count": len(tracks),
-                "target": recommendation_result.get("target", {}),
-                "replace_positions": recommendation_result.get(
-                    "replace_positions", []
-                ),
-            }
-
-        response = client.responses.create(
-            model=OPENAI_MODEL,
-            instructions=instructions,
-            input=(
-                "반드시 JSON 형식으로만 응답하세요.\n"
-                + json.dumps(
-                    input_data,
-                    ensure_ascii=False,
-                    allow_nan=False
-                )
-            ),
-            # JSON 출력 형식 설정
-            text={
-                "format": {
-                    "type": "json_object"
-                }
-            }
-        )
-
-    # API 응답 확인
-    print("사용 모델:", OPENAI_MODEL)
-    print("응답 상태:", response.status)
-    print("응답 내용:", repr(response.output_text))
+    response = client.responses.create(
+        model=OPENAI_MODEL,
+        previous_response_id=previous_response_id,
+        instructions=instructions,
+        input=response_input,
+        text={"format": {"type": "json_object"}},
+    )
 
     # 응답 상태 확인
     if response.status != "completed":
-
-        print("응답 상세:", response.output)
-        print("응답 중단 정보:", response.incomplete_details)
-
         raise ValueError(
             f"추천 이유 생성 미완료: {response.status}, "
             f"{response.incomplete_details}"
         )
 
-    # 응답 앞뒤 공백 제거
-    raw_text = response.output_text.strip()
-
     # 빈 응답 확인
+    raw_text = (response.output_text or "").strip()
+
     if not raw_text:
-
-        print("응답 상세:", response.output)
-
         raise ValueError(
             "추천 이유 생성 응답이 비어 있습니다."
         )
