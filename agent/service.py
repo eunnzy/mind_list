@@ -351,8 +351,63 @@ def run_agent(
         if not tool_outputs:
             raise ValueError("Tool 실행 결과가 존재하지 않습니다.")
 
+        # Tool별 결과 데이터 확인
+        result_key = {
+            "recommend_playlist": "playlist",
+            "replace_track": "playlist",
+            "find_similar_tracks": "similar_tracks",
+            "analyze_track": "track_analysis",
+        }.get(tool_name)
+
+        tool_result = artifacts.get(result_key, {})
+
+        # 공통 실패 여부 확인
+        is_failed = (
+            tool_result.get("ok") is False
+            or tool_result.get("found") is False
+            or (
+                tool_name != "analyze_track"
+                and not tool_result.get("tracks")
+            )
+        )
+
+        # Tool 실행 결과가 실패인 경우
+        if is_failed:
+
+            error = tool_result.get("error") or {}
+
+            result_text = (
+                tool_result.get("message")
+                or error.get("message")
+                or "조건에 맞는 곡을 찾지 못했어요."
+            )
+
+            # Function Calling 응답 체인 마무리
+            final_response = client.responses.create(
+                model=OPENAI_MODEL,
+                previous_response_id=response.id,
+                instructions="제공된 실패 안내 메시지만 그대로 반환한다.",
+                input=[
+                    *tool_outputs,
+                    {
+                        "role": "user",
+                        "content": result_text,
+                    },
+                ],
+                text={"format": {"type": "text"}}
+            )
+
+            result_response_id = final_response.id
+
+            # 실패한 결과 표시 방지
+            artifacts.pop(result_key, None)
+            artifacts.pop("replaced_tracks", None)
+
+            # 기존 추천 프로필 유지
+            profile = previous_profile
+
         # 특정 곡 교체 결과 처리
-        if tool_name == "replace_track":
+        elif tool_name == "replace_track":
 
             recommendation_result = artifacts["playlist"]
 
@@ -500,6 +555,19 @@ def run_agent(
                 )
 
                 result_text = reasons["summary"]
+                                # 요청한 곡 수보다 추천 결과가 부족한 경우 안내
+                requested_count = execution_profile.length
+                actual_count = len(
+                    recommendation_result.get("tracks", [])
+                )
+
+                if 0 < actual_count < requested_count:
+                    result_text = (
+                        f"요청하신 {requested_count}곡 중 "
+                        f"{actual_count}곡을 추천할 수 있었어요.\n\n"
+                        + result_text
+                    )
+
                 result_response_id = reasons["response_id"]
 
                 # 곡별 추천 이유 저장
