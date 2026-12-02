@@ -19,6 +19,7 @@ import streamlit as st
 
 from config import SITUATION_KO, SITUATIONS
 from services import spotify, youtube
+from views.export import SPOTIFY_GREEN, YOUTUBE_RED   # 전체 재생 탭과 같은 브랜드 색
 
 # ── 추천 조건 편집기 표시용 값 ─────────────────────────────
 # 단계 → 숫자 기준은 ML 팀의 models/feature_levels.json (machine_learning/features.py 의
@@ -206,7 +207,7 @@ def render_profile_editor(profile: Any, on_apply: Callable[[Any], None]) -> None
             allow_explicit = st.toggle("선정적 표현이 있는 곡 포함", value=bool(profile.allow_explicit))
 
             # form_submit_button 은 눌린 실행에서만 True 를 돌려준다
-            if st.form_submit_button("🔁 이 설정으로 다시 추천", width="stretch", type="primary"):
+            if st.form_submit_button("🔁 이 조건으로 다시 추천", width="stretch", type="primary"):
                 on_apply(dataclasses.replace(
                     profile,
                     # "any" 는 지정 안 함이라 뺀다
@@ -262,13 +263,47 @@ def render_flow_chart(tracks: pd.DataFrame) -> None:
 
 
 # ── 재생 (Spotify 임베드 + YouTube) ──────────────────────
-def _render_player(row: pd.Series, meta: dict) -> None:
-    """곡 카드의 [▶ 재생] 토글을 켰을 때 보이는 플레이어."""
-    if meta.get("embed_url"):
+_LISTEN_KO = {"Spotify": "Spotify에서 듣기", "YouTube": "YouTube에서 듣기"}
+
+# 고른 듣기 버튼만 브랜드 색으로 (기본은 앱 강조색). 버튼 key 가 play_… / analysis_play_… 라서
+# (주의: Streamlit 화면 구조에 기대는 CSS 라서, Streamlit 버전을 올리면 다시 확인해야 한다)
+# Streamlit 이 붙여 주는 .st-key-…play_… 클래스로 범위를 좁힌다. 1번째 = Spotify, 2번째 = YouTube.
+_LISTEN_CSS = (
+    "<style>"
+    # 고른 버튼에는 data-selected 속성이 붙는다 (Streamlit 1.67 선택 버튼)
+    "[class*='st-key-'][class*='play_'] button:nth-child(1)[data-selected]"
+    f"{{background:rgba(30,215,96,0.15);border-color:{SPOTIFY_GREEN};color:#117A37;}}"
+    "[class*='st-key-'][class*='play_'] button:nth-child(2)[data-selected]"
+    f"{{background:rgba(255,0,0,0.08);border-color:{YOUTUBE_RED};color:#CC0000;}}"
+    "</style>"
+)
+
+
+def _listen_choice(key: str) -> str | None:
+    """[Spotify에서 듣기] [YouTube에서 듣기] 선택 버튼. 고른 값("Spotify"/"YouTube") 또는 None(닫힘).
+
+    - 기본은 아무것도 고르지 않은 상태. 고른 버튼을 다시 누르면 닫힌다.
+    - key: 곡마다 다른 값이어야 선택 상태가 곡별로 기억된다.
+    버튼은 호출한 자리(예: 곡 정보 칸)에 그리고, 플레이어는 _render_listen_player 로 넓은 곳에 따로 그린다.
+    """
+    return st.segmented_control("듣기", list(_LISTEN_KO), format_func=lambda v: _LISTEN_KO[v],
+                                key=key, label_visibility="collapsed")
+
+
+def _render_listen_player(choice: str | None, row: pd.Series, meta: dict) -> None:
+    """고른 플레이어 하나만 연다. 고른 쪽 코드만 실행된다.
+    (st.tabs 는 숨은 탭도 매번 실행해서 YouTube 검색 쿼터를 쓰므로 쓰지 않는다)"""
+    if choice == "Spotify":
         # Spotify 가 제공하는 임베드 플레이어를 iframe(페이지 속 작은 웹페이지)으로 넣는다
-        st.iframe(meta["embed_url"], height=80)
+        st.iframe(meta.get("embed_url") or spotify.embed_url(row["track_id"]), height=80)
+    elif choice == "YouTube":
+        _render_youtube(row)
+
+
+def _render_youtube(row: pd.Series) -> None:
+    """YouTube 영상 + YouTube / YouTube Music 링크."""
     # YouTube API 키가 있으면 실제 영상을 찾고(resolve=True), 없으면 검색 링크만 만든다.
-    # 영상 검색은 쿼터를 쓰므로 토글을 켰을 때만 여기서 호출된다.
+    # 영상 검색은 쿼터를 쓰므로 YouTube 를 골랐을 때만 여기서 호출된다.
     links = youtube.playback_links(row["track_name"], row["artists"], resolve=youtube.is_api_enabled())
     if links["resolved"]:
         st.video(links["watch_url"])
@@ -293,6 +328,7 @@ def render_track_cards(tracks: pd.DataFrame, liked: set[str], disliked: set[str]
             mood_name(분위기 군집 이름), energy, valence
       선택: why(추천 이유 문장)
     """
+    st.html(_LISTEN_CSS)   # 듣기 버튼 색 (카드마다가 아니라 한 번만)
     # 앨범 사진 등을 한 번에(병렬로) 가져온다. 캐시되어 두 번째부터는 즉시.
     metas = track_meta(tuple(tracks["track_id"]))
     for _, r in tracks.iterrows():
@@ -303,28 +339,32 @@ def render_track_cards(tracks: pd.DataFrame, liked: set[str], disliked: set[str]
         # border=True: 테두리 있는 상자 = 카드 한 장
         with st.container(border=True):
             # 카드 안을 [사진 | 정보 | 버튼] 세 칸으로. vertical_alignment="center" → 세로 가운데 정렬
-            c_img, c_info, c_act = st.columns([1.1, 4, 1.6], vertical_alignment="center")
+            c_img, c_info, c_act = st.columns([1.1, 4, 1.3], vertical_alignment="center")
             c_img.image(meta.get("image_url") or PLACEHOLDER_IMG, width="stretch")
             with c_info:
                 # 마크다운 줄 끝의 공백 두 칸("  ") + \n = 줄바꿈
                 st.markdown(f"**{int(r['position'])}. {r['track_name']}**  \n{r['artists'].replace(';', ', ')}")
-                # 작은 회색 글씨 태그들: 분위기 군집 · 에너지 · 밝기
-                tags = [f"`{r['mood_name']}`", f"에너지 {r['energy']:.2f}", f"밝기 {r['valence']:.2f}"]
-                st.caption(" · ".join(tags))
+                # 태그: 분위기 군집(뱃지로 강조) · 에너지 · 밝기 (기분 흐름 그래프와 같은 % 단위)
+                #       뱃지는 그 자체로 구분되므로 뒤에 · 없이 띄어쓰기만 둔다
+                badge = f":blue-badge[{r['mood_name']}] " if r["mood_name"] else ""
+                st.caption(badge + f"에너지 {r['energy'] * 100:.0f}% · 밝기 {r['valence'] * 100:.0f}%")
                 # 추천 엔진이 만든 추천 이유 (예: "휴식 적합도 39% · 목표 분위기 일치 96%")
                 if isinstance(r.get("why"), str) and r["why"].strip():
                     st.caption(f"💡 {r['why']}")
+                # 듣기 버튼은 곡 정보 바로 아래 (선택 상태는 key 로 곡마다 기억된다)
+                choice = _listen_choice(key=f"play_{tid}")
             with c_act:
                 # 👍/👎 버튼: 눌리면 on_feedback(tid, True/False) 가 콜백으로 실행된다.
                 # 이미 누른 상태면 type="primary"(강조 색)로 보여 준다.
                 b1, b2 = st.columns(2)
-                b1.button("👍", key=f"like_{tid}", on_click=on_feedback, args=(tid, True),
+                b1.button("👍", key=f"like_{tid}", help="다음 추천에도 남아요",
+                          on_click=on_feedback, args=(tid, True),
                           type="primary" if tid in liked else "secondary", width="stretch")
-                b2.button("👎", key=f"dis_{tid}", on_click=on_feedback, args=(tid, False),
+                b2.button("👎", key=f"dis_{tid}", help="다음 추천에서 빠져요",
+                          on_click=on_feedback, args=(tid, False),
                           type="primary" if tid in disliked else "secondary", width="stretch")
-            # 토글은 켜고 끈 상태가 key 로 기억된다 → 켜 둔 곡은 rerun 후에도 플레이어가 열려 있다
-            if st.toggle("▶ 이 곡 재생", key=f"play_{tid}"):
-                _render_player(r, meta)
+            # 플레이어는 칸 밖(카드 전체 폭)에 연다 → 좁은 칸에 갇히지 않는다
+            _render_listen_player(choice, r, meta)
 
 
 # ── 곡 분석 카드 ─────────────────────────────────────
@@ -357,8 +397,9 @@ def render_track_analysis(analysis: dict, key: str) -> None:
         with c_info:
             artists = t["artists"].replace(";", ", ")
             st.markdown(f"**{t['track_name']}**  \n{artists} · 앨범 {t['album_name']}")
-            tags = [f"`{analysis.get('cluster_name', '')}`", *t.get("genres", [])]
-            st.caption(" · ".join(tag for tag in tags if tag and tag != "``"))
+            cluster = analysis.get("cluster_name", "")
+            badge = f":blue-badge[{cluster}] " if cluster else ""   # 뱃지 뒤에는 · 없이 띄어쓰기만
+            st.caption((badge + " · ".join(t.get("genres", []))).strip())
 
         # 두드러진 특징 (최대 4개)
         if analysis.get("highlights"):
@@ -376,6 +417,7 @@ def render_track_analysis(analysis: dict, key: str) -> None:
             c2.progress(min(1.0, max(0.0, float(info.get("percentile", 0)))))
             c3.caption(names.get(info.get("level"), ""))
 
-        # 곡 카드와 같은 재생 (Spotify 플레이어 + YouTube)
-        if st.toggle("▶ 이 곡 재생", key=f"analysis_play_{key}_{tid}"):
-            _render_player(pd.Series({"track_name": t["track_name"], "artists": t["artists"]}), meta)
+        # 곡 카드와 같은 듣기 ([Spotify] [YouTube] 중 하나)
+        row = pd.Series({"track_id": tid, "track_name": t["track_name"], "artists": t["artists"]})
+        st.html(_LISTEN_CSS)   # 듣기 버튼 색 (곡 카드가 없는 화면에서도 적용되게)
+        _render_listen_player(_listen_choice(key=f"analysis_play_{key}_{tid}"), row, meta)

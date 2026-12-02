@@ -690,6 +690,7 @@ with right:
             )
 
         # 실제 B파트 추천 결과의 오디오 피처
+        st.space("small")   # 추천 조건 바꾸기와 붙어 보이지 않게 여백
         st.markdown("##### 📈 기분 흐름")
 
         st.caption(

@@ -137,6 +137,57 @@ ANALYSIS = {
 }
 
 
+def test_listen_opens_only_selected_player(run_app, playlist_reply, monkeypatch):
+    """곡 카드 [Spotify] [YouTube]: 고른 쪽만 열리고, YouTube 검색은 YouTube 를 골랐을 때만 한다."""
+    calls = []
+    real = youtube.playback_links
+    monkeypatch.setattr(youtube, "playback_links", lambda *a, **k: calls.append(a) or real(*a, **{**k, "resolve": False}))
+    profile, result, reasons = playlist_reply
+    at = send(run_app([make_reply(profile=profile, artifacts={"playlist": result, "track_reasons": reasons})]))
+    tid = at.session_state["playlist"].tracks["track_id"].iloc[0]
+    links = lambda: [b.label for b in at.get("link_button") if "YouTube" in b.proto.label]  # noqa: E731
+
+    assert at.button_group(key=f"play_{tid}").value is None      # 기본: 닫힘
+    assert not links() and calls == []
+
+    at.button_group(key=f"play_{tid}").set_value("Spotify").run()
+    assert not at.exception, at.exception
+    assert not links() and calls == []                              # Spotify 만 → YouTube 검색 안 함
+
+    at.button_group(key=f"play_{tid}").set_value("YouTube").run()
+    assert not at.exception, at.exception
+    assert len(calls) == 1 and links()                              # 고른 곡 하나만 검색 · YouTube 링크 표시
+
+
+def test_track_card_tags_in_percent(run_app, playlist_reply):
+    """곡 카드 태그: 분위기 뱃지 뒤에는 · 없이, 에너지·밝기는 그래프와 같은 % 단위."""
+    profile, result, reasons = playlist_reply
+    at = send(run_app([make_reply(profile=profile, artifacts={"playlist": result, "track_reasons": reasons})]))
+    first = at.session_state["playlist"].tracks.iloc[0]
+    expected = (f":blue-badge[{first['mood_name']}] "
+                f"에너지 {first['energy'] * 100:.0f}% · 밝기 {first['valence'] * 100:.0f}%")
+    assert expected in [c.value for c in at.caption]
+
+
+def test_analysis_card_listen(run_app, monkeypatch):
+    """곡 분석 카드에도 [Spotify에서 듣기] [YouTube에서 듣기]가 있고, 고른 쪽만 열린다."""
+    calls = []
+    monkeypatch.setattr(youtube, "playback_links",
+                        lambda *a, **k: calls.append(a) or {"resolved": False, "watch_url": "https://y",
+                                                            "music_url": "https://m"})
+    at = send(run_app([make_reply(tools=["analyze_track"], artifacts={"track_analysis": ANALYSIS})]))
+    group = next(g for g in at.button_group if str(g.key).startswith("analysis_play_"))
+    assert group.value is None and calls == []                      # 기본: 닫힘
+
+    group.set_value("Spotify").run()
+    assert not at.exception, at.exception                           # Spotify 플레이어가 에러 없이 열림
+    assert calls == []                                              # Spotify 만 → YouTube 검색 안 함
+
+    next(g for g in at.button_group if str(g.key).startswith("analysis_play_")).set_value("YouTube").run()
+    assert not at.exception, at.exception
+    assert calls == [("Test Song", "IU")]                           # 분석한 곡으로 검색
+
+
 def test_track_analysis_card(run_app):
     at = send(run_app([make_reply(tools=["analyze_track"], artifacts={"track_analysis": ANALYSIS})]))
     assert "🎧 Test Song 분석" in [e.label for e in at.expander]

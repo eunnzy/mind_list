@@ -168,10 +168,18 @@ def _call(method: str, path: str, token: dict, **kw) -> requests.Response:
 
 def _raise(r: requests.Response, what: str):
     """실패 응답을 사람이 읽을 수 있는 오류로 바꿔 던진다. 403 은 가장 흔한 원인을 함께 알려 준다."""
-    hint = ""
+    # 화면(st.error)은 마크다운이라 "  \n"(공백 두 칸 + 줄바꿈)이 줄바꿈이 된다
+    lines = [f"{what} 실패 ({r.status_code})"]
     if r.status_code == 403:
-        hint = " — 개발 모드 앱이면 Spotify 대시보드 User Management 에 이 계정을 등록해야 해요."
-    raise SpotifyExportError(f"{what} 실패 ({r.status_code}){hint} {r.text[:200]}")
+        # 403 은 '권한 없음'이라 원인이 여러 가지다. Spotify 원문으로 원인을 구분해 안내한다
+        if "premium" in r.text.lower():
+            lines.append("Spotify 앱을 등록한 계정에 Premium 구독이 필요해요. "
+                         "구독을 바꾼 뒤 반영까지 몇 시간 걸릴 수 있어요.")
+        else:
+            lines.append("개발 모드 앱이면 Spotify 대시보드 User Management 에 이 계정을 등록해야 해요.")
+    if r.text.strip():
+        lines.append(r.text[:200].strip())
+    raise SpotifyExportError("  \n".join(lines))
 
 
 def create_playlist(token: dict, name: str, track_ids: list[str],
