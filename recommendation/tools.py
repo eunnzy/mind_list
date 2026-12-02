@@ -151,6 +151,7 @@ def find_similar_tracks(
             "source": source,   # dataset / reccobeats (reccobeats = 데이터셋에 없어서 실시간으로 분석값을 받아온 곡)
             "region": seed_reg,                                     # korean / japanese / … / global / None
             "region_name": REGION_NAMES.get(seed_reg, "알 수 없음"),  # 한국 / 일본 / … (화면·추천 이유용)
+            "situations": track_situations(seed_row)["probs"],       # 상황 분류 모델 확률 (새 곡은 그 자리에서 예측)
         },
         "count": len(tracks),
         "tracks": tracks,
@@ -372,8 +373,9 @@ def analyze_track(
 
     반환 (JSON으로 바꿀 수 있는 dict):
       found         곡을 찾았는지
+      source        dataset / reccobeats (카탈로그에 없어 ReccoBeats 특성값으로 그 자리에서 예측한 곡)
       track         곡 기본 정보
-      cluster_name  분위기 군집 이름
+      cluster_name  분위기 군집 이름 (K-means)
       features      피처별 {value, percentile, level}
       highlights    두드러지는 특징 (최대 4개)
       situations    상황별 적합 확률 {"sleep", "study", "party", "chill": 0~1} (A팀 상황 분류 모델)
@@ -383,13 +385,26 @@ def analyze_track(
     cat = _load_resources()[0] if catalog is None else catalog
 
     seed = find_track(track_name, artist, catalog=cat)
-    if seed is None:
+    if seed is not None:
+        row = cat.loc[seed]
+    elif catalog is None:
+        # 카탈로그에 없으면 A파트 lookup_track: ReccoBeats 특성값 + K-means 군집 예측 (상황 확률은 아래에서 예측)
+        from machine_learning.track_lookup import lookup_track
+
+        res = lookup_track(track_name, artist)
+        if res["status"] not in ("catalog", "reccobeats"):
+            return {
+                "found": False,
+                "status": res["status"],          # ambiguous / not_found / error
+                "message": res["message"],
+                "candidates": [{"track_name": c["track_name"], "artists": c["artists"]} for c in res["candidates"]],
+            }
+        row = pd.Series(res["track"])
+    else:
         return {
             "found": False,
             "message": f"'{track_name}' 곡을 카탈로그에서 찾지 못했습니다",
         }
-
-    row = cat.loc[seed]
     cluster = str(row.get("cluster_name", ""))
 
     features = {}
@@ -426,19 +441,20 @@ def analyze_track(
     if fit["best"]:
         summary = f"{summary.rstrip('.')}. {fit['phrase']} 듣기 좋은 곡입니다."
 
-    genres = row["genres"]
+    genres = row.get("genres", [])
     genres = genres.split(";") if isinstance(genres, str) else [str(g) for g in genres]
 
     return {
         "found": True,
+        "source": str(row.get("source", "dataset")),
         "track": {
             "track_id": str(row["track_id"]),
             "track_name": name,
             "artists": str(row["artists"]),
-            "album_name": str(row["album_name"]),
+            "album_name": str(row.get("album_name", "")),
             "genres": genres,
-            "popularity": int(row["popularity"]),
-            "explicit": bool(row["explicit"]),
+            "popularity": int(row.get("popularity") or 0),
+            "explicit": bool(row.get("explicit", False)),
         },
         "cluster_name": cluster,
         "situations": fit["probs"],

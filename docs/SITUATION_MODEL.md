@@ -57,6 +57,24 @@ score = (1 - SITUATION_WEIGHT) × 기존 점수 + SITUATION_WEIGHT × p_<상황>
 - `best_situation`은 가장 높은 확률이 0.5(`FIT_THRESHOLD`) 이상일 때만. 아니면 None이고 요약에도 넣지 않는다
 - 예: Steps into a dream → sleep 0.95 / Intro : JANE with FKJ → study 0.88 / Perfect(Ed Sheeran) → 모두 0.5 미만
 
+## 3-2. 데이터셋에 없는 곡: 그 자리에서 예측
+
+"분석해줘", "비슷한 곡 찾아줘"에서 곡이 카탈로그에 없으면 두 모델이 **실행 중에 새로 예측**한다.
+
+```
+"Night Piano 분석해줘" (카탈로그에 없는 곡)
+→ OpenAI: analyze_track 도구 호출
+→ B analyze_track: 카탈로그에 없음 → A lookup_track
+→ ReccoBeats: 8개 특성값
+→ K-means.predict → cluster_name "고요한 연주곡"            (군집 예측)
+→ 상황 분류 모델.predict_proba → sleep 0.76 …              (상황 분류 예측)
+→ 결과 source: "reccobeats", summary "… 잠들기 전에 듣기 좋은 곡입니다."
+```
+- `analyze_track`: 카탈로그에 없으면 `lookup_track`(ReccoBeats)으로 이어서 분석. 결과에 `source` 추가
+- `find_similar_tracks`: 결과 `query`에 기준 곡의 `situations` 추가 (새 곡이면 그 자리에서 예측)
+- ReccoBeats에도 없으면 `found: False`와 안내 문구 (`status`: not_found / ambiguous / error)
+- ReccoBeats 조회는 요청당 약 0.7초. 장르 정보가 없어서 `genres`는 빈 목록
+
 ## 4. 효과 (`python -m machine_learning.eval_situation`, 약 30초)
 
 상황 태그 곡을 반으로 나눠 **정답 절반은 학습에서 완전히 빼고** 나머지로 학습한 뒤,
@@ -116,4 +134,5 @@ python -m pytest tests/test_situation_model.py -q
 ```
 태그 → 라벨 변환, 상황 확률이 높은 곡이 앞으로 옴, 상황 없음·비율 0·확률 칸 없음이면 기존과 같음,
 카탈로그 확률이 0~1이고 태그 곡 확률이 더 높음, 태그 없는 곡도 예측됨, 실제 추천에서 공부 확률이 오름,
-곡 분석 결과에 상황 적합도와 요약 문장이 들어감.
+곡 분석 결과에 상황 적합도와 요약 문장이 들어감, 카탈로그에 없는 곡도 분석·유사곡에서 군집과 상황 확률이 예측됨
+(ReccoBeats 네트워크 호출만 가짜로 바꾸고 K-means·분류 모델은 실제로 실행).

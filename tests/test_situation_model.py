@@ -106,3 +106,50 @@ def test_track_situations_without_prob_columns():
     fit = track_situations({**TARGET, "energy": 0.05, "instrumentalness": 0.9, "acousticness": 0.95,
                             "loudness": -25.0, "tempo": 70.0})
     assert set(fit["probs"]) == set(SITUATIONS) and fit["best"] in (None, *SITUATIONS)
+
+
+PIANO = {**TARGET, "energy": 0.05, "danceability": 0.3, "valence": 0.1, "instrumentalness": 0.92,
+         "acousticness": 0.97, "loudness": -26.0, "tempo": 68.0}
+
+
+def fake_reccobeats(monkeypatch):
+    """네트워크 대신: ReccoBeats 검색·특성값만 가짜로. K-means 예측은 실제 lookup_track 코드가 한다."""
+    import machine_learning.track_lookup as tl
+    hit = {"track_id": "zzq_new", "track_name": "Zzq Night Piano", "artists": "Zzq Artist", "popularity": 40}
+    monkeypatch.setattr(tl, "_from_reccobeats", lambda title, artist: [hit])
+    monkeypatch.setattr(tl.rb, "audio_features", lambda ids: {"zzq_new": PIANO})
+
+
+@need_models
+def test_analyze_new_track_predicts_on_the_fly(monkeypatch):
+    """데이터셋에 없는 곡: ReccoBeats 특성값으로 K-means 군집과 상황 확률을 그 자리에서 예측해 분석한다."""
+    from machine_learning.train import CLUSTER_NAMES
+    from recommendation.tools import analyze_track
+    fake_reccobeats(monkeypatch)
+    r = analyze_track("Zzq Night Piano", "Zzq Artist")
+    assert r["found"] and r["source"] == "reccobeats"
+    assert r["cluster_name"] in CLUSTER_NAMES                      # K-means가 새 곡의 군집을 예측
+    assert set(r["situations"]) == set(SITUATIONS)                 # 상황 분류 모델이 새 곡의 확률을 예측
+    assert r["situations"]["sleep"] > r["situations"]["party"]
+    assert r["track"]["album_name"] == "" and r["track"]["genres"] == []
+
+
+@need_models
+def test_similar_to_new_track_has_predictions(monkeypatch):
+    """데이터셋에 없는 곡과 비슷한 곡: 기준 곡의 군집·상황 확률이 예측돼 결과에 들어간다."""
+    from recommendation.tools import find_similar_tracks
+    fake_reccobeats(monkeypatch)
+    r = find_similar_tracks("Zzq Night Piano", "Zzq Artist", n=5)
+    q = r["query"]
+    assert r["found"] and q["source"] == "reccobeats" and q["cluster_name"]
+    assert set(q["situations"]) == set(SITUATIONS) and r["count"] == 5
+
+
+@need_models
+def test_analyze_unknown_track_not_found(monkeypatch):
+    import machine_learning.track_lookup as tl
+    from recommendation.tools import analyze_track
+    monkeypatch.setattr(tl, "lookup_track",
+                        lambda *a, **k: {"status": "not_found", "message": "못 찾음", "track": None, "candidates": []})
+    r = analyze_track("Zzq Nothing", "Zzq Nobody")
+    assert r["found"] is False and r["status"] == "not_found" and r["message"] == "못 찾음"
