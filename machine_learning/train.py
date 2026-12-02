@@ -14,6 +14,7 @@
 - datasets/processed/catalog.csv   clean + 추가곡(extra_kpop.csv) + cluster_id, cluster_name, source, release_date,
                                      p_sleep·p_study·p_party·p_chill (상황 확률)
 
+원본 데이터셋의 잘못된 k-pop 태그(인도 영화음악 등)는 genre_fix.fix_kpop_tags로 정리한 뒤 사용 (clean.csv는 그대로).
 추가곡(ReccoBeats)은 scaler·K-means 학습에 쓰지 않음. 저장된 모델로 군집만 판정하고 NN 인덱스에만 넣는다.
 """
 from __future__ import annotations
@@ -32,6 +33,7 @@ from machine_learning.data import CATALOG_PATH, load_clean, write_tracks
 from machine_learning.features import (
     FEATURES, MODELS_DIR, build_feature_levels, fit_scaler, save_feature_levels, to_feature_frame,
 )
+from machine_learning.genre_fix import fix_kpop_tags
 from machine_learning.situation_model import fit_situation_models, predict_situations, save_situation_models
 from machine_learning.k_search import (
     SEED, SILHOUETTE_SAMPLE, SITUATIONS, STABILITY_SEEDS, fit_kmeans, situation_labels,
@@ -203,7 +205,8 @@ def build_report(X: np.ndarray, km: KMeans, df: pd.DataFrame) -> dict:
 
 
 def main() -> None:
-    df = load_clean()
+    extra = load_extra()
+    df, kpop_removed = fix_kpop_tags(load_clean(), extra)   # 원본 k-pop 태그의 인도 영화음악 등 정리
     F = to_feature_frame(df)
 
     scaler = fit_scaler(df)                      # 유일한 fit 지점
@@ -244,7 +247,6 @@ def main() -> None:
     )
     catalog = catalog.join(predict_situations(situation_models, df))
     X_all = X
-    extra = load_extra()
     if extra is not None and len(extra):
         X_extra = scaler.transform(to_feature_frame(extra))   # transform만 (재학습 X)
         extra_labels = km.predict(X_extra)
@@ -267,6 +269,7 @@ def main() -> None:
         print(f"  {s:<5} {p['n']:>5}곡 → {p['top_cluster']} {p['top_cluster_share']:.0%}   "
               f"상위50 적중 {r['single']:.0%} → 대표점3개 {r['prototypes']:.0%} (무작위 {r['random']:.1%})")
     n_extra = int((catalog["source"] != "dataset").sum())
+    print(f"원본 k-pop 태그 정리: {len(kpop_removed)}곡에서 k-pop 태그 제거 (docs/KPOP_TAG_FIX.md)")
     print(f"저장: models/ 8개 파일, {CATALOG_PATH.name} ({len(catalog):,}곡 = 데이터셋 {len(df):,} + 추가 {n_extra:,})")
 
 

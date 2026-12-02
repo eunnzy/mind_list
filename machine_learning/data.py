@@ -152,7 +152,7 @@ def read_tracks(path: Path | str) -> pd.DataFrame:
     # keep_default_na=False: 곡 제목이 "NA"·"None"인 곡(예: 화사 'NA')이 빈 값으로 바뀌지 않게. 빈 칸만 빈 값
     df = pd.read_csv(path, encoding=CSV_ENCODING, keep_default_na=False, na_values=[""],
                      dtype={"track_id": str, "track_name": str, "artists": str, "album_name": str, "release_date": str})
-    df["genres"] = df["genres"].str.split(GENRE_SEP)
+    df["genres"] = df["genres"].fillna("").map(lambda s: s.split(GENRE_SEP) if s else [])   # 장르 없는 곡은 []
     df["explicit"] = df["explicit"].astype(bool)
     return df
 
