@@ -45,3 +45,4 @@ datasets/processed/*
 !datasets/processed/clean.csv
 !datasets/processed/clean_steps.json
 !datasets/processed/extra_kpop.csv
+!datasets/processed/extra_trot.csv

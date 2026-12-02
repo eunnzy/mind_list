@@ -106,10 +106,13 @@ def norm(s: str) -> str:
     return re.sub(r"[\W_]+", "", str(s).casefold())
 
 
-def collect() -> pd.DataFrame:
+def collect(plan: dict[str, tuple[list[str], int]] | None = None,
+            seed_tracks: dict[str, str] | None = None) -> pd.DataFrame:
+    """plan(아티스트 → (장르, 앨범 수))의 곡을 수집. 기본은 이 파일의 artist_plan() (add_trot.py가 자기 목록을 넘김)."""
+    seeds = {**SEED_TRACKS, **(seed_tracks or {})}
     rows, missing = [], []
-    for name, (genres, n_albums) in artist_plan().items():
-        artist = rb.find_artist(name, SEED_TRACKS.get(name))
+    for name, (genres, n_albums) in (plan or artist_plan()).items():
+        artist = rb.find_artist(name, seeds.get(name))
         if artist is None:
             missing.append(name)
             continue
@@ -170,7 +173,34 @@ def clean_extra(raw: pd.DataFrame, existing: pd.DataFrame) -> tuple[pd.DataFrame
 
 
 def load_extra() -> pd.DataFrame | None:
-    return read_tracks(EXTRA_PATH) if EXTRA_PATH.exists() else None
+    """추가곡 파일(datasets/processed/extra_*.csv)을 모두 읽어 합친다. 없으면 None.
+
+    extra_kpop.csv(이 파일) 외에 extra_trot.csv(add_trot.py) 등이 있으면 함께 읽는다.
+    """
+    frames = [read_tracks(p) for p in sorted(PROCESSED_DIR.glob("extra_*.csv"))]
+    frames = [f for f in frames if len(f)]
+    return merge_extra(frames) if frames else None
+
+
+def merge_extra(frames: list[pd.DataFrame]) -> pd.DataFrame:
+    """여러 추가곡 표를 차례로 합친다. 뒤 파일의 곡이 앞 파일에 이미 있으면(같은 track_id, 또는 같은
+    곡명+아티스트) 새 줄을 만들지 않고 앞 줄에 장르만 더한다. 한 파일 안의 곡은 그대로 둔다.
+
+    예: 임영웅 곡이 extra_kpop.csv(k-pop)와 extra_trot.csv(trot)에 모두 있으면 → genres [k-pop, trot]
+    """
+    def song_key(df):
+        return df["track_name"].map(norm) + "|" + df["artists"].map(norm)
+
+    out = frames[0].copy()
+    for new in frames[1:]:
+        by_id = pd.Series(out.index, index=out["track_id"]).groupby(level=0).first()
+        by_song = pd.Series(out.index, index=song_key(out)).groupby(level=0).first()
+        target = new["track_id"].map(by_id).fillna(song_key(new).map(by_song))
+        for row, idx in target.dropna().astype(int).items():
+            merged = out.at[idx, "genres"] + [g for g in new.at[row, "genres"] if g not in out.at[idx, "genres"]]
+            out.at[idx, "genres"] = merged
+        out = pd.concat([out, new[target.isna()]], ignore_index=True)
+    return out
 
 
 def main() -> None:
