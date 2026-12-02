@@ -8,6 +8,7 @@ import pandas as pd
 
 from machine_learning.data import load_catalog
 from machine_learning.features import FEATURES, scale
+from machine_learning.music_region import REGION_NAMES, regions_of, seed_region
 from machine_learning.train import NN_PATH
 from recommendation.playlist import _primary_artist, _title_key, diversify
 from recommendation.profile import build_target_profile
@@ -54,6 +55,10 @@ def find_track(query: str, artist: str | None = None, *, catalog: pd.DataFrame |
     return None
 
 
+# 기준 곡과 같은 음악권(한국·일본·라틴 …) 후보에 더하는 점수. 0이면 사용 안 함 (근거: docs/MUSIC_REGION.md)
+REGION_BONUS = 0.05
+
+
 def find_similar_tracks(
     track_name: str,
     artist: str | None = None,
@@ -61,18 +66,21 @@ def find_similar_tracks(
     *,
     min_popularity: int = 0,
     max_per_artist: int = 2,
+    region_bonus: float | None = None,
 ) -> dict:
     """
     분위기가 비슷한 곡을 찾는다.
 
     반환 (JSON으로 바꿀 수 있는 dict):
       found   곡을 찾았는지
-      query   기준이 된 곡 정보
+      query   기준이 된 곡 정보 (region: 기준 곡의 음악권, 정할 수 없으면 None)
       count   결과 곡 수
-      tracks  비슷한 곡 목록 (가까운 순)
+      tracks  비슷한 곡 목록 (가까운 순, 같은 음악권 곡에 region_bonus 가산점)
+    region_bonus: 같은 음악권 가산점 (기본 REGION_BONUS, 0이면 가까운 순 그대로)
     """
     if n <= 0:
         raise ValueError("n은 1 이상이어야 합니다")
+    region_bonus = REGION_BONUS if region_bonus is None else region_bonus
 
     cat, nn = _load_resources()
 
@@ -108,6 +116,13 @@ def find_similar_tracks(
     neighbors = cat.iloc[idx[0]].assign(distance=dist[0])
     neighbors["similarity"] = 1.0 / (1.0 + neighbors["distance"])
 
+    # 같은 음악권 후보를 앞으로 (similarity 값은 그대로, 순서만 바뀜)
+    seed_reg, _ = seed_region(seed_row)
+    if seed_reg is not None and region_bonus:
+        bonus = region_bonus * (regions_of(neighbors) == seed_reg)
+        neighbors = (neighbors.assign(_score=neighbors["similarity"] + bonus)
+                     .sort_values("_score", ascending=False, kind="stable"))
+
     # 2) 기준 곡 자신과 같은 곡의 다른 버전 제외
     seed_key = (_title_key(seed_row["track_name"]), _primary_artist(seed_row["artists"]))
     is_same_song = np.array(
@@ -133,6 +148,8 @@ def find_similar_tracks(
             "artists": str(seed_row["artists"]),
             "cluster_name": str(seed_row.get("cluster_name", "")),
             "source": source,   # dataset / reccobeats (reccobeats = 데이터셋에 없어서 실시간으로 분석값을 받아온 곡)
+            "region": seed_reg,                                     # korean / japanese / … / global / None
+            "region_name": REGION_NAMES.get(seed_reg, "알 수 없음"),  # 한국 / 일본 / … (화면·추천 이유용)
         },
         "count": len(tracks),
         "tracks": tracks,

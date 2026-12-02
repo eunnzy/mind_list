@@ -1,6 +1,24 @@
 # Mind List - AI 기반 맞춤형 플레이리스트 추천 서비스
 
+## 데이터 전처리
 
+```Python
+python -m machine_learning.train
+```
+
+## 테스트
+
+- 입력이 필요한 수동 테스트는 제외했음
+
+```Python
+python -m pytest -q --ignore=tests/test_conversation.py --ignore=tests/test_intent_analyzer.py --ignore=tests/test_openai.py --ignore=tests/test_profile_conversation.py --ignore=tests/test_profile_integration.py --ignore=tests/test_service.py
+```
+
+## 실행
+
+```Python
+streamlit run app.py
+```
 
 ## 디렉터리 구조
 
