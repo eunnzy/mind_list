@@ -36,7 +36,7 @@ INTENT_ANALYSIS_PROMPT = """
 - reroll_playlist: 기존 추천 조건을 유지하면서 새로운 곡 추천
 - find_similar_tracks: 특정 음악과 비슷한 음악 추천
 - request_track: 특정 곡 자체를 추천받거나 듣고 싶은 요청
-- analyze_track: 특정 음악의 특성 및 분위기 분석
+- analyze_track: 특정 음악의 특성 및 분위기 분석 (특정 곡이 수면·공부·파티·휴식에 어울리는지 묻는 질문 포함)
 - search_info: 음악 및 아티스트 관련 정보 검색
 - clarify: 감정 기반 대화 또는 추가 질문이 필요한 요청
 - service_help: Mind List에서 제공하는 기능, 사용 방법, 입력 가능한 요청 등에 대한 안내  

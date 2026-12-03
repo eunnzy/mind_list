@@ -250,7 +250,7 @@ def recommend_playlist(levels=None, situation=None, n=10, flow="keep", by="energ
         final, n=n, flow=flow, by=by, min_popularity=min_popularity,
         allow_explicit=not exclude_explicit, max_per_artist=max_per_artist,
         liked_ids=liked, exclude_ids=exclude, variety=variety, seed=seed,
-        preferred_genres=genres, excluded_genres=not_genres, preferred_artists=artists)
+        preferred_genres=genres, excluded_genres=not_genres, preferred_artists=artists, situation=sit)
     if result["count"] == 0:
         raise ToolError("NO_CANDIDATES", "조건에 맞는 곡이 없습니다. 조건을 줄여 보세요")
     warnings += result.pop("warnings")
@@ -279,7 +279,7 @@ def replace_track(current_ids, replace_id, levels=None, situation=None, exclude_
         final, current, replace_id.strip(), exclude_ids=clean_ids("exclude_ids", exclude_ids),
         min_popularity=min_popularity, allow_explicit=not exclude_explicit, max_per_artist=max_per_artist,
         preferred_genres=clean_names("preferred_genres", preferred_genres),
-        excluded_genres=clean_names("excluded_genres", excluded_genres))
+        excluded_genres=clean_names("excluded_genres", excluded_genres), situation=sit)
     warnings += result.pop("warnings")
     return {"ok": True, "situation": sit, **result, "warnings": warnings}
 

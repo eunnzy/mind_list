@@ -146,6 +146,7 @@ def recommend_with_feedback(
     preferred_genres=(),
     excluded_genres=(),
     preferred_artists=(),
+    situation=None,
 ) -> dict:
     """
     playlist.recommend_playlist 와 같은 입력 + 피드백.
@@ -158,6 +159,7 @@ def recommend_with_feedback(
     preferred_artists : 선호 아티스트. 그 가수 곡을 (아티스트당 최대 곡 수 제한 없이) 먼저 최대한 채우고,
                         모자란 자리만 분위기가 맞는 다른 가수 곡으로 채움 (다른 가수에는 제한 유지).
                         여러 명이면 번갈아 고름. 분위기 조건이 없으면 인기순, 있으면 분위기 점수순.
+    situation   : sleep/study/party/chill 이면 A팀 상황 분류기 확률(p_<상황>)을 점수에 섞음
 
     반환: playlist.recommend_playlist 와 같은 dict + liked_ids(실제로 남긴 곡), preferences(적용된 장르/아티스트), warnings
     """
@@ -186,7 +188,7 @@ def recommend_with_feedback(
 
     # [2단계] 선호/제외 장르로 카탈로그를 먼저 좁힌 뒤, 단계 조건으로 후보를 뽑는다
     #         (제외할 곡이 많아도 후보가 모자라지 않게 넉넉히 확보)
-    profile = build_target_profile(levels)
+    profile = {**build_target_profile(levels), "situation": situation}
     pool_cat, applied, pref_warnings = apply_genre_filters(cat, preferred_genres, excluded_genres)
     warnings += pref_warnings
     if pool_cat.empty:
@@ -236,7 +238,8 @@ def recommend_with_feedback(
     # 있으면 그 조건 그대로
     fill_profile = profile
     if not levels and len(artist_df):
-        fill_profile = {"target": {f: float(artist_df[f].mean()) for f in FEATURES}, "ranges": {}}
+        fill_profile = {"target": {f: float(artist_df[f].mean()) for f in FEATURES}, "ranges": {},
+                        "situation": situation}
     ranked = score_candidates(candidates, fill_profile, popularity_weight=popularity_weight)
     ranked = _shake(ranked, n, variety, seed)
     rest = _pick(ranked, slots - len(artist_df), seen, artist_count, max_per_artist)
@@ -278,6 +281,7 @@ def replace_track(
     popularity_weight: float = 0.2,
     preferred_genres=(),
     excluded_genres=(),
+    situation=None,
 ) -> dict:
     """
     현재 플레이리스트에서 곡 하나만 다른 곡으로 바꿉니다. 나머지 곡과 순서는 그대로입니다.
@@ -316,7 +320,7 @@ def replace_track(
         a = _primary_artist(r["artists"])
         artist_count[a] = artist_count.get(a, 0) + 1
 
-    profile = build_target_profile(levels)
+    profile = {**build_target_profile(levels), "situation": situation}
     pool_cat, _, _ = apply_genre_filters(cat, preferred_genres, excluded_genres)
     if pool_cat.empty:
         raise NoCandidatesError("선호/제외 장르에 맞는 곡이 없습니다")
